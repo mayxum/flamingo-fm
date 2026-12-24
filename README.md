@@ -1,116 +1,173 @@
 # Flamingo FM
 
-Your own music as a station on GTA VI's radio, with a player over the game that a controller can drive. It works with **YouTube Music**, **Spotify** and **Apple Music**, on **VODKA** and **LARP**.
+Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spotify and Apple Music into the game. Browse your library, search for songs and control playback without leaving the game.
 
-> **In development.** There is no download yet. The table shows how far each part is.
+[Download](https://github.com/mayxum/flamingo-fm/releases) · [Report a bug](https://github.com/mayxum/flamingo-fm/issues/new/choose)
 
-| | State |
+> **Beta:** YouTube Music has been tested in-game. Spotify and Apple Music still need more real-world testing, particularly with signed-in accounts.
+
+## Features
+
+- A dedicated station on the radio wheel, without replacing the original stations.
+- Playback in vehicles and through the character's headphones.
+- An in-game player with home, library, search, playlists, queue and playback controls. Available features vary by service.
+- Controller and keyboard support, including an on-screen keyboard for searches.
+- Automatic pausing when you change stations or open the pause menu, and reduced music volume during dialogue.
+- A separate, low-priority playback process designed to minimize the impact on game performance.
+
+## Compatibility and testing
+
+Flamingo FM targets LARP and VODKA installations with ViceHook. LARP 0.8.1 is the primary target; VODKA 0.9.2 remains a compatibility target. The latest three-service beta still needs in-game testing on both.
+
+| Service | Testing status |
 | --- | --- |
-| Station, panel, controller | The YouTube Music version this grew out of works in the game. The three-service version passes its tests, but has not been in the game yet |
-| YouTube Music | Moved over, tests pass |
-| Spotify | Browsing and search work on the real site. Playing with an account is not tested yet |
-| Apple Music | Beta. Browsing, search and previews work on the real site. **Needs a tester with a subscription** |
+| YouTube Music | Tested in-game with the original implementation. Automated tests pass for the updated player. |
+| Spotify | Browsing and search tested. Signed-in playback still needs testing. |
+| Apple Music | Browsing, search and previews tested. Full playback with a subscription still needs testing. |
 
-Flamingo FM is an unofficial fan project. It is not affiliated with or approved by Google, YouTube, Spotify, Apple, Rockstar Games or Take-Two. It contains no game files and no music.
+I don't have an Apple Music subscription, so I would especially appreciate help testing full playback. If you use Spotify or have a different GPU or controller, your feedback is welcome too. Please [open an issue](https://github.com/mayxum/flamingo-fm/issues/new/choose) if you run into a problem.
 
-## What it does
+## Installation
 
-- **A station of its own** at the end of the radio wheel. The game's stations all stay. It plays in cars and on headphones, pauses in menus and when you tune away, and gets quieter while someone talks.
-- **One panel, three looks.** Pick the service at the top of the panel. Each has its own colours and layout, in the style of the game's radio wheel.
-- **A whole player:** home, library, queue, search, playlists, albums, artists, shuffle, repeat, likes, volume.
-- **Made for a controller,** with an on-screen keyboard for search. Keyboard works too.
-- **Light.** The music runs in a separate process at low priority, without the graphics card.
+### Requirements
 
-## Do I have to sign in?
+- Windows 10 or 11 with Microsoft Edge WebView2 Runtime.
+- GTA VI game version 1.0.2.1.
+- LARP or VODKA with ViceHook installed in its `mods` folder.
 
-No. You can look around without an account, and play as far as each website allows it:
+### Setup
 
-| | Without an account | Signed in |
-| --- | --- | --- |
-| YouTube Music | Full songs, with ads | Your library, likes and playlists |
-| Spotify | Browse and search. Spotify plays nothing without an account | Full songs. A free account is enough, with ads |
-| Apple Music | Browse, search and previews of up to 90 seconds | Full songs, with a subscription |
+1. Close the game. If you have the older `YouTubeMusic.asi` mod installed, remove it from `mods` to avoid conflicts.
+2. Download `FlamingoFM.zip` from [Releases](https://github.com/mayxum/flamingo-fm/releases) and extract its contents into your runtime's `mods` folder. For development builds, see [GitHub Actions](https://github.com/mayxum/flamingo-fm/actions).
+   - **LARP:** the `mods` folder next to the launcher.
+   - **VODKA:** `%LOCALAPPDATA%\VODKA\mods`.
+3. Check that your `mods` folder contains the following:
 
-Flamingo FM does not go around ads, subscriptions or copy protection.
-
-## Is signing in safe?
-
-Fair question for a mod. This is what happens:
-
-1. You choose *Sign in* in the panel, or start `mods\FlamingoFM\flamingo-player.exe`. A window opens with **the service's own website** in Microsoft Edge WebView2, the browser part of Windows.
-2. The top of that window shows the **real address** the whole time, such as `https://accounts.google.com`. The window only goes to the service's own sites and the sign-ins they offer. Anything else is stopped, and it says so. The same holds for a window that a sign-in opens.
-   Google may not accept this window. Spotify also lets you sign in on its own page, with the same email address.
-3. You type your password into that website. Flamingo FM does not read it, keep it or send it anywhere. The scripts in [`web/`](web) stop at once on every page except the three music players.
-4. The browser part remembers that you are signed in, as a browser does, in `%LOCALAPPDATA%\FlamingoFM`, on your PC only. **Sign out and erase** in the same window removes it, or tells you if that did not work.
-
-There is no server, no tracking and no automatic update. You don't have to take that on trust: the source is all here, and GitHub builds the download from it in the open. To check that a download is that one:
-
-```
-gh attestation verify FlamingoFM.zip --repo mayxum/flamingo-fm
+```text
+mods/
+├── FlamingoFM.asi
+├── FlamingoFM.ini
+└── FlamingoFM/
+    ├── flamingo-player.exe
+    ├── WebView2Loader.bin
+    └── web/
 ```
 
-or compare its SHA-256 with `SHA256SUMS.txt` on the release. Windows may still warn about the player, because it is not signed with a paid certificate.
+4. Launch the game and press **F3** or **R1/RB + D-pad Down** to open the music player. Select your preferred service.
 
-## Install
+If Flamingo FM does not load on LARP, check that ViceHook is configured as the plugin host. Add the following setting under your existing `[overrides]` section in `lmb.toml` if it is not already present:
 
-You need Windows 10 or 11, game version 1.0.2.1, and VODKA or LARP with **ViceHook** in its `mods` folder.
+```toml
+LARP_PLUGIN_HOST = "ViceHook.dll"
+```
 
-1. Close the game. If you have the older `YouTubeMusic.asi`, take it out of `mods`.
-2. Unzip `FlamingoFM.zip` into `mods`. You then have `FlamingoFM.asi`, `FlamingoFM.ini` and the folder `FlamingoFM`.
-   - VODKA: `%LOCALAPPDATA%\VODKA\mods`
-   - LARP: the `mods` folder next to LARP. If it does not load, put `LARP_PLUGIN_HOST = "ViceHook.dll"` under `[overrides]` in `lmb.toml`, so that LARP leaves `.asi` files to ViceHook.
-3. Start the game and open the panel: R1 + d-pad down (RB on Xbox), or F3.
+### Uninstall
 
-**Remove:** choose *Sign out and erase*, close the game, then delete those three from `mods` and the folder `%LOCALAPPDATA%\FlamingoFM`.
+If you want to remove your saved sign-in sessions, select **Sign out and erase** for each service first. Close the game, then remove `FlamingoFM.asi`, `FlamingoFM.ini` and the `FlamingoFM` folder from `mods`. You can also delete `%LOCALAPPDATA%\FlamingoFM` to remove all remaining local browser profiles and settings.
 
 ## Controls
 
-On the radio wheel, with Flamingo FM picked:
+With Flamingo FM selected on the radio wheel:
 
-| | PlayStation | Xbox |
+| Action | PlayStation | Xbox |
 | --- | --- | --- |
-| Previous, next song | Square, Circle | X, B |
-| Volume | d-pad up, down | same |
-| Open the panel | Triangle | Y |
+| Previous / next track | Square / Circle | X / B |
+| Volume up / down | D-pad Up / Down | D-pad Up / Down |
+| Open player | Triangle | Y |
 
-While the station is on, R1 + d-pad left or right skips without opening anything.
+While listening to the station, hold **R1/RB** and press **D-pad Left/Right** to skip tracks without opening the player.
 
-In the panel:
+Inside the player:
 
-| | Controller | Keyboard |
+| Action | Controller | Keyboard |
 | --- | --- | --- |
-| Move | d-pad | arrows |
-| Choose | Cross / A | Enter |
-| Back, close | Circle / B | Esc |
-| More for this song or playlist | Options / Menu | M |
-| Skip, back | d-pad right, left | arrows |
-| Play or pause | Triangle / Y | Space |
+| Navigate | D-pad | Arrow keys |
+| Select | Cross / A | Enter |
+| Back / close | Circle / B | Esc |
+| Track or playlist menu | Options / Menu | M |
+| Previous / next track* | D-pad Left / Right | Left / Right |
+| Play / pause | Triangle / Y | Space |
 | Like | Square / X | L |
-| Home, Library, Queue, Search | L1, R1 | Tab |
-| Change service, or your account | up to the names at the top | same |
+| Change tab | L1 / R1 or LB / RB | Shift+Tab / Tab |
+| Repeat | Playback controls | R |
+| Shuffle | Playback controls | S |
 
-The sticks and triggers still drive while the panel is open. The other settings are in `FlamingoFM.ini`.
+\* Left and right also adjust volume, seek position or select controls depending on what is highlighted.
 
-## If something is wrong
+To switch services or manage your account, navigate up to the service names at the top of the player. Steering and triggers remain available while the panel is open. You can customize the open key and other preferences in `FlamingoFM.ini`.
 
-Look in the newest `mods\ViceLogs\ViceHook_*.log` (lines with `FlamingoFM`) and in `mods\FlamingoFM\player.log`, then [open an issue](https://github.com/mayxum/flamingo-fm/issues). The logs hold no song titles, passwords or account names.
+## Accounts and subscriptions
 
-A music website can change at any time, and then its part here may stop until it is updated.
+You can browse without signing in, but playback and account features depend on the service:
+
+| Service | Signed out | Signed in |
+| --- | --- | --- |
+| YouTube Music | Playback where available, with ads | Personal library, likes and playlists |
+| Spotify | Browse and search | Playback according to your account and plan, including ads on free accounts |
+| Apple Music | Browse, search and available previews | Full playback with a subscription, pending beta testing |
+
+Flamingo FM does not bypass ads, subscriptions or copy protection.
+
+### How sign-in works
+
+Choose **Sign in** in the player or launch `mods\FlamingoFM\flamingo-player.exe` directly. The account window uses Microsoft Edge WebView2 to display the service's own website. Check the address shown at the top of the window before entering any credentials.
+
+- The account window and authentication popups restrict navigation to permitted HTTPS hosts.
+- The mod does not implement its own password form. Its page scripts are designed to run on the music player pages, not the sign-in pages.
+- Each service has a separate browser profile in `%LOCALAPPDATA%\FlamingoFM` on your PC.
+- **Sign out and erase** clears the browser data for the selected service and reports errors if the operation fails.
+
+Some providers may reject embedded-browser authentication. If Google sign-in is unavailable for Spotify, try Spotify's own sign-in option using your account email.
+
+The mod has no custom server, telemetry service or automatic updater. The streaming services themselves still operate under their own privacy policies.
+
+### Verifying a download
+
+Release packages are built by GitHub Actions from the repository's source. To verify the build provenance with the GitHub CLI:
+
+```sh
+gh attestation verify FlamingoFM.zip --repo mayxum/flamingo-fm
+```
+
+You can also compare the ZIP's SHA-256 checksum with `SHA256SUMS.txt` included in the release. Windows may display an unknown-publisher warning because the player does not have an Authenticode signing certificate.
+
+## Troubleshooting and bug reports
+
+Before opening an issue, try reproducing the problem with other mods disabled. Include your runtime version, music service, steps to reproduce and relevant log entries:
+
+- `mods\ViceLogs\ViceHook_*.log` (the newest file; look for `FlamingoFM`).
+- `mods\FlamingoFM\player.log`.
+
+Review the logs before sharing them and remove any personal or sensitive information. Never post passwords, cookies or authentication tokens.
+
+The streaming websites can change at any time. If an individual service stops working, its integration may need an update. [Report the issue here](https://github.com/mayxum/flamingo-fm/issues/new/choose).
 
 ## How it works
 
-- `FlamingoFM.asi` (`src/`) draws the panel and joins the radio. In memory, while the game runs, it adds one silent station, answers the game when it asks for that station's name, song and logo, and keeps the panel's button presses from the game. It compares the game's code first, and stays out of the radio if anything differs. It changes no file of the game or the launcher, and no save.
-- `flamingo-player.exe` (`src/player.cpp`) runs the official web player, hidden. The scripts in `web/` read what is playing and press the page's own controls. The two halves talk through shared memory, and no network port is opened.
+- `FlamingoFM.asi` handles the in-game panel, radio station and input. It checks the game version and expected instructions before applying radio hooks. The mod operates in memory without editing the game's files, launcher binaries or saves.
+- `flamingo-player.exe` hosts the streaming websites in a separate WebView2 process. Browser GPU acceleration is disabled to reduce competition for GPU resources. Actual game performance impact has not yet been independently benchmarked.
+- Both components communicate through shared memory and local events, without opening a listening network port.
 
-**Build:** `sh tools/build.sh zip` on Linux or WSL with MinGW-w64. **Test:** `npm ci --prefix test`, then `node` with each of `test/*.js` for the page scripts, and `sh test/run.sh`, which runs the plugin against a stand-in game under Wine. GitHub runs all of them before each build, and also starts the real player against the three real sites, signed out.
+## Build and test from source
 
-## Licence and credits
+On Linux or WSL, install MinGW-w64, curl, unzip and zip. Node.js and npm are needed for the web tests; Wine and Xvfb are also required for the native integration tests.
 
-[GPL-3.0-or-later](LICENSE).
+```sh
+sh tools/build.sh zip
+npm ci --prefix test --ignore-scripts --no-audit --no-fund
+for t in test/*.js; do node "$t" || exit 1; done
+sh test/run.sh
+```
 
-- The radio part is adapted from [LARP-SpotifyRadio](https://github.com/alexguale0508/LARP-SpotifyRadio) by Alex Guale Muñoz, SardineCat and contributors (GPL-3.0-or-later).
-- The station's own name, songs and logo use the method of [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss and contributors ([MIT](licenses/GTA-VI-Spotify-Radio.txt)).
-- The controller report layouts follow Linux's `hid-playstation`.
-- WebView2Loader is Microsoft's, under [its own licence](licenses/WebView2.txt).
+The packaged ZIP and checksum are generated in `out/`. The build workflow runs the web tests and native tests against a simulated game host. A separate Windows workflow checks the real service websites while signed out. These tests do not replace full in-game or signed-in playback testing.
 
-The names of the music services belong to their owners and are used only to say what Flamingo FM works with.
+## License and credits
+
+Flamingo FM is licensed under the [GPL-3.0-or-later](LICENSE).
+
+- Radio integration adapted from [LARP-SpotifyRadio](https://github.com/alexguale0508/LARP-SpotifyRadio) by Alex Guale Muñoz, SardineCat and contributors (GPL-3.0-or-later).
+- Station name, song metadata and logo integration based on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss and contributors ([MIT](licenses/GTA-VI-Spotify-Radio.txt)).
+- Controller report layouts follow Linux's `hid-playstation` driver.
+- WebView2Loader is distributed under [Microsoft's license](licenses/WebView2.txt).
+
+Flamingo FM is an unofficial fan project. It is not affiliated with Rockstar Games, Take-Two, Google, Spotify or Apple. It contains no game files or music recordings.
