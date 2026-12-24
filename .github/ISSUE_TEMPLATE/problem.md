@@ -16,7 +16,7 @@ assignees: ''
 
 **Environment**
 - Flamingo FM version:
-- LARP version:
+- Runtime and version (LARP / VODKA):
 - Game version:
 - Music service (YouTube Music / Spotify / Apple Music):
 - Signed in or signed out (free or paid, if applicable):
