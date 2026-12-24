@@ -9,7 +9,7 @@ static int bad;
 static void want(bool ok, const char *what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); fflush(stdout); bad += !ok; }
 static FmShared *s;
 static HANDLE command_event;
-static void command(int type, int arg = 0, const wchar_t *text = L"") { FmCommand c = {}; c.type = type; c.arg = arg; wcsncpy(c.text, text, 127); fm_push(s, c); SetEvent(command_event); }
+static void command(int type, int arg = 0, const wchar_t *text = L"") { FmCommand c = {}; c.type = type; c.arg = arg; c.gen = s->state.list_gen; wcsncpy(c.text, text, 127); fm_push(s, c); SetEvent(command_event); }
 template <class F> static bool until(int seconds, F f) { for (int i = 0; i < seconds * 10; i++) { if (f()) return true; Sleep(100); } return false; }
 static std::wstring folder;
 static std::string log_text() { std::string t; if (FILE *f = _wfsopen((folder + L"\\player.log").c_str(), L"rb", 0x40)) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f))) t.append(b, n); fclose(f); } return t; }
