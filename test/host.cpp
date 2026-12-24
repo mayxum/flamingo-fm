@@ -16,6 +16,10 @@ static void key(int k) { var<char>("t_down")[k] = 1; (*var<KH>("t_key"))(k, 1, M
 static HWND panel; static BOOL CALLBACK find(HWND w, LPARAM) { wchar_t c[99]; GetClassNameW(w, c, 99); if (wcsstr(c, L"Panel-")) panel = w; return TRUE; }
 static int height() { panel = 0; EnumWindows(find, 0); RECT r = {}; if (!panel || !IsWindowVisible(panel)) return 0; GetWindowRect(panel, &r); return r.bottom - r.top; }
 static void ticks(int n);
+static bool gone() { // what showed before may still take a moment to go; a card may not come
+    for (int i = 0; i < 250; i++) { const int h = height(); if (!h) return true; if (h == 92) break; ticks(10); }
+    printf("      height %d\n", height()); return false;
+}
 static bool opens() { for (int i = 0; i < 250 && height() != 776; i++) ticks(10); return height() == 776; } // up to half a minute: the first time the fonts are read, which is slow under Wine
 static void want(bool ok, const char *what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); fflush(stdout); bad += !ok; }
 
@@ -193,7 +197,7 @@ int main(int, char **argv) {
     want(!picture(0x1000000, station::LOGO) && picture(0x15BE97C, 0x5555) == (uint64_t)&game_picture, "nothing else does, and other pictures are the game's"); want(loaded(0x13B88DC, station::LOGO) && !loaded(0x1000000, station::LOGO) && loaded(0x13B88DC, 0x5555) && !loaded(0x13B88DC, 1), "and it counts as loaded");
     puts("-- radio, in a car"); commands();
     g_seated = 1; g_car_on = 1; g_index = 5; slow(300); sent("13 0 0 ;", "another station: started-by-hand music makes way");
-    g_index = 22; g_retune = 1; slow(200); sent("", "retuning: not yet"); g_retune = 0; slow(300); sent("12 0 0 ;", "our station: plays"); want(!height(), "a song that was on already: no card");
+    g_index = 22; g_retune = 1; slow(200); sent("", "retuning: not yet"); g_retune = 0; slow(300); sent("12 0 0 ;", "our station: plays"); want(gone(), "a song that was on already: no card");
     g_speech = 1; slow(150); g_speech = 0; sent("14 1 0 ;", "quieter while someone talks"); slow(900); sent("14 0 0 ;", "and back"); slow(200); want(height() == 92, "the next song: a card");
     menu_app[0x3A] = 2; slow(500); sent("13 0 0 ;", "pause menu: pauses"); menu_app[0x3A] = 0; slow(500); sent("12 0 0 ;", "back in the game: plays");
     { FILE *f = fopen("FlamingoFM/loading", "w"); fclose(f); } menu_app[0x3A] = 2; slow(500); menu_app[0x3A] = 0; slow(500); sent("13 0 0 ;12 0 0 ;", "again, but the song takes a while"); menu_app[0x3A] = 2; slow(500); sent("13 0 0 ;", "pause menu before the song has started: it does not start in there"); DeleteFileW(L"FlamingoFM/loading"); menu_app[0x3A] = 0; slow(500); sent("12 0 0 ;", "and plays after it");
