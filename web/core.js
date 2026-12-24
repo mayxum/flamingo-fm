@@ -1,0 +1,201 @@
+// What the three music pages have in common: the tabs, the pages in them, and the
+// talk with the player process. A service file (youtube.js, spotify.js, apple.js)
+// follows this one inside the same function and fills in `service`.
+const FS = '\x1f', RS = '\x1e', MOST = 500;
+const HOME = 0, LIBRARY = 1, QUEUE = 2, SEARCH = 3;
+const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f]+/g, ' ').trim().slice(0, n);
+const send = (...f) => window.chrome.webview.postMessage(f.join(FS));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const log = e => send('log', clean(e?.stack || e, 200));
+const told = s => send('told', clean(s, 60));
+const kept = {
+  get: k => { try { return localStorage.getItem('flamingo-' + k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem('flamingo-' + k, v); } catch { } },
+};
+let service; // set by the service file
+
+// ---- what is playing ----
+let track = '', artFor = '';
+let wanted = false;   // our station is on: something should play
+let volumeBack = 0;   // some pages forget the volume, so it is kept here
+let loud = null;      // the normal volume, while someone talks
+function report() {
+  const s = service.now();
+  if (!s) return;
+  if (volumeBack < 2) { // at the start, and again when the first song plays
+    volumeBack = s.playing ? 2 : 1;
+    const was = kept.get('volume');
+    if (was !== null && loud === null && service.volume() !== +was) service.setVolume(+was);
+  }
+  send('state', s.playing ? 1 : 0, s.ad ? 1 : 0, (s.pos || 0).toFixed(2), (s.dur || 0).toFixed(2), Math.round(loud ?? service.volume()),
+    s.liked ? 1 : 0, service.signedIn() ? 1 : 0, clean(s.id, 100), clean(s.title, 150), clean(s.artist, 150),
+    s.shuffle ? 1 : 0, s.repeat || 0, s.preview ? 1 : 0, clean(s.debug, 80));
+  if (s.id !== track) {
+    track = s.id;
+    if (s.id) service.remember?.(s.id);
+    setTimeout(remark, 500);
+  }
+  if (!s.ad && s.art !== artFor) { artFor = s.art; sendArt(s.art); }
+}
+async function sendArt(src) {
+  if (!src) return send('art', '');
+  try {
+    const blob = await (await fetch(src, { credentials: 'omit' })).blob();
+    const bmp = await createImageBitmap(blob);
+    const side = Math.min(bmp.width, bmp.height), c = new OffscreenCanvas(160, 160), g = c.getContext('2d');
+    g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 160, 160);
+    bmp.close();
+    const px = g.getImageData(0, 0, 160, 160).data;
+    let s = '';
+    for (let i = 0; i < px.length; i += 4) s += String.fromCharCode(px[i + 2], px[i + 1], px[i]);
+    if (src === artFor) send('art', btoa(s));
+  } catch { if (src === artFor) send('art', ''); }
+}
+// Quieter while someone talks. The normal volume is kept, also if this ends early.
+function duck(on) {
+  if (on === (loud !== null)) return;
+  if (on) { loud = service.volume(); kept.set('volume', loud); service.setVolume(Math.round(loud * 0.4)); }
+  else { const v = loud; loud = null; service.setVolume(v); }
+}
+
+// ---- pages ----
+// A row: title, sub; one of: play (what plays it), open (the page behind it), goes (something to do); menu: it has one;
+// now: it is what plays; text: only a line to read.
+// Each tab has its pages, one on top of another; the last one shows.
+const tabs = [[], [], [], []];
+let view = HOME;
+const shown = () => tabs[view].at(-1);
+function send_page(same = 0) { // same: only the marks or the end changed, so the place in the list stays
+  const p = shown();
+  if (!p) return;
+  send('list', view, same, p.busy ? 1 : 0, tabs[view].length - 1, p.row || 0, clean(p.head, 90), clean(p.note, 150),
+    ...p.items.slice(0, MOST).map(i => [clean(i.title, 90), clean(i.sub, 90), (service.isNow(i) ? 1 : 0) | (i.text ? 8 : (i.open || i.goes ? 2 : 0) | (i.menu ? 4 : 0))].join(RS)));
+}
+// fill(page) puts rows in page.items, or returns a note that says why there are none.
+// It may set page.more: a function that adds the next part and says whether another follows.
+async function push(tab, head, fill, root = false) {
+  const p = { head, items: [], busy: true, row: 0, at: Date.now(), signedIn: service.signedIn() };
+  if (root) tabs[tab] = [p]; else tabs[tab].push(p);
+  if (tab === view) send_page();
+  try { p.note = await fill(p) || ''; } catch (e) { p.note = service.name + ' did not answer. Try again.'; p.at = 0; log(e); }
+  p.busy = false;
+  if (shown() === p) send_page();
+  if (p.more && !p.note) rest(p);
+}
+async function rest(p) { // a long list comes in parts
+  try {
+    for (let i = 0; i < (p.parts || 10) && p.more && p.items.length < MOST; i++) {
+      await sleep(300);
+      if (!tabs.some(t => t.includes(p))) return;
+      if (!await p.more()) p.more = null;
+      if (shown() === p) send_page(1);
+    }
+  } catch (e) { log(e); }
+}
+const searches = () => { try { return JSON.parse(kept.get('searches')) || []; } catch { return []; } };
+function search(query) {
+  kept.set('searches', JSON.stringify([query, ...searches().filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 20)));
+  return p => service.results(p, query);
+}
+const roots = {
+  [HOME]: p => service.home(p),
+  [LIBRARY]: p => service.signedIn() ? service.library(p) : 'Sign in to see your library',
+  [QUEUE]: async p => { p.items = await service.queue(); p.row = Math.max(0, p.items.findIndex(i => service.isNow(i))); return p.items.length ? '' : 'Nothing is queued yet'; },
+  [SEARCH]: p => { p.items = searches().map(q => ({ title: q, sub: 'Searched before', goes: () => push(SEARCH, q, search(q)) })); return p.items.length ? '' : 'Search for a song, artist or playlist'; },
+};
+function show(which) {
+  view = which;
+  const p = shown();
+  // What was open in a tab is still there, unless it is old or the account changed.
+  if (p && !p.busy && which !== QUEUE && Date.now() - p.at < 600000 && p.signedIn === service.signedIn()) return send_page();
+  push(which, '', roots[which], true);
+}
+function back() {
+  if (tabs[view].length < 2) return;
+  tabs[view].pop();
+  send_page();
+}
+// A new song plays: the marks move, and the queue may have changed.
+async function remark() {
+  const p = shown();
+  if (!p || p.busy || p.text) return;
+  if (view === QUEUE && tabs[QUEUE].length === 1) { p.items = await service.queue(); p.note = p.items.length ? '' : 'Nothing is queued yet'; if (shown() !== p) return; }
+  send_page(1);
+}
+function requeue() { const p = tabs[QUEUE][0]; if (view === QUEUE && shown() === p && p && !p.busy) push(QUEUE, '', roots[QUEUE], true); }
+function pick(i) { // the select button on a row
+  const p = shown(), it = p?.items[i];
+  if (!it || it.text) return;
+  p.row = i;
+  if (it.goes) return it.goes();
+  if (it.open) return push(view, it.title, q => service.browse(q, it.open));
+  start(it, p);
+}
+function start(it, p) {
+  wanted = true;
+  Promise.resolve(service.start(it, p)).catch(e => { told(service.why?.(e) || 'That did not play'); log(e); });
+}
+function menu(i) { // i < 0: the song that plays
+  const p = shown(), at = view;
+  if (!p || p.menu || p.text) return;
+  Promise.resolve(i < 0 ? service.nowItem() : p.items[i]).then(it => {
+    if (!it?.menu || shown() !== p) return;
+    if (i >= 0) p.row = i;
+    push(at, it.title, async m => { m.menu = true; m.items = await service.offers(it); return m.items.length ? '' : 'Nothing to do with this one'; });
+  }).catch(log);
+}
+async function act(work, done, levels = 1) { // from a menu: do it, say so, and go back
+  const p = shown();
+  try { await work(); told(done); } catch (e) { told(service.why?.(e) || 'That did not work'); log(e); }
+  if (shown() !== p) return; // meanwhile the player went elsewhere
+  for (; levels > 1 && tabs[view].length > 1; levels--) tabs[view].pop();
+  back();
+}
+function lines(p, words) { // a text, cut to the panel's width
+  p.text = true;
+  for (const line of words.split(/\r?\n/)) {
+    let l = '';
+    for (const w of line.trim().split(/\s+/)) { if (l && l.length + w.length > 40) { p.items.push({ title: l, text: true }); l = ''; } l += (l ? ' ' : '') + w; }
+    p.items.push({ title: l || ' ', text: true });
+  }
+  p.items.length = Math.min(p.items.length, MOST);
+}
+
+// ---- commands ----
+const wrong = e => { told(service.why?.(e) || 'That did not work'); log(e); };
+const commands = {
+  toggle: () => service.toggle(),
+  next: () => service.next(),
+  prev: () => service.prev(),
+  seekby: a => service.seekBy(+a),
+  volume: a => { kept.set('volume', +a); if (loud !== null) loud = +a; return service.setVolume(loud !== null ? Math.round(loud * 0.4) : +a); },
+  like: () => service.like(),
+  shuffle: async () => { await service.shuffle(); setTimeout(requeue, 600); },
+  repeat: () => service.repeat(),
+  resume: () => { wanted = true; return service.resume(); },
+  pause: () => { wanted = false; return service.pause(); },
+  duck: a => duck(a === '1'),
+  search: (a, text) => { view = SEARCH; push(SEARCH, '', search(text), true); },
+  view: a => show(+a),
+  play: a => pick(+a),
+  menu: a => menu(+a),
+  back,
+  signin: () => service.signIn?.(),
+};
+function run() { // the service file calls this last
+  window.chrome.webview.addEventListener('message', e => {
+    const [cmd, arg, text] = String(e.data).split(FS);
+    if (!Object.hasOwn(commands, cmd)) return;
+    try { Promise.resolve(commands[cmd](arg, text)).catch(wrong).then(() => setTimeout(report, 150)); } catch (e) { wrong(e); }
+  });
+  let last = 0;
+  for (const n of ['play', 'playing', 'pause', 'seeked', 'volumechange', 'ended', 'loadedmetadata'])
+    document.addEventListener(n, () => setTimeout(report, 60), true);
+  document.addEventListener('timeupdate', () => { const t = Date.now(); if (t - last > 3000) { last = t; report(); } }, true);
+  const begin = async () => {
+    try { await service.ready?.(); } catch (e) { log(e); return send('broken'); }
+    send('ready', service.signedIn() ? 1 : 0);
+    report();
+  };
+  if (document.readyState === 'complete') begin(); else window.addEventListener('load', begin);
+}
