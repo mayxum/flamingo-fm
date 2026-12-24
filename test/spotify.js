@@ -30,18 +30,25 @@ async function open({ signed, config = true, slow = 150, store = {}, old = false
     '/search/german': () => `<div role="row" aria-rowindex="2"><div data-testid="tracklist-row"><button aria-label="Zu Lieblingssongs" aria-checked="false">+</button><button aria-label="Song g1 von Artist abspielen">p</button><a href="/intl-de/track/g1">Song g1</a><a href="/intl-de/artist/x">Artist</a></div></div>`,
     '/search/hover': () => `<div role="row" aria-rowindex="2"><div data-testid="tracklist-row" class="hover"><a href="/track/h1">Song h1</a><a href="/artist/x">Artist</a></div></div>`,
     '/search/none': () => bare('n1') + bare('v1').replace('<div ', '<div data-video-preview-card="true" '),
+    // Two songs that share title and artist, in a list without numbers, and the same as cards.
+    '/search/twins': () => ['w1', 'w2'].map(id => row(id, 0).replace('aria-rowindex="2"', '').replace('Song ' + id, 'Song w')).join(''),
+    '/search/twincards': () => ['w3', 'w4'].map(id => bare(id).replace('>Song ' + id, '>Song w').replace('</div></div>', '</div><button data-testid="play-button" id="' + id + '">p</button></div>')).join(''),
+    '/playlist/p2': () => '<h1 data-testid="entityTitle">Mixed</h1><div data-testid="action-bar-row"><button data-testid="play-button" id="whole">p</button></div>' + bare('c9'),
+    '/track/c9': () => '<section data-testid="track-page"><h1 data-testid="entityTitle">Song c9</h1><div data-testid="action-bar-row"><button data-testid="play-button" id="own">p</button></div></section>',
     '/track/n1': () => '<h1 data-testid="entityTitle">Song n1</h1><div data-testid="action-bar-row"><button data-testid="play-button" aria-disabled="true">p</button></div>',
     '/track/b1': () => '<h1 data-testid="entityTitle">Song b1</h1><div data-testid="action-bar-row"><button data-testid="play-button" id="own">p</button></div>' + card('album', 'a1'),
   };
   const settings = Buffer.from(JSON.stringify({ isAnonymous: !signed })).toString('base64');
+  const words1 = d => d.querySelector('main h1').textContent;
   const dom = new JSDOM(`<!DOCTYPE html><body>${config ? `<script id="appServerConfig" type="text/plain">${settings}</script>` : ''}
     <header>${signed ? (config ? '' : '<button data-testid="user-widget-link">Me</button>') : '<button data-testid="login-button">Log in</button>'}</header>
     <nav>${signed ? '<p id="listrow-title-spotify:playlist:p1">My list</p><p id="listrow-subtitle-spotify:playlist:p1">Playlist</p>' : ''}</nav>
     <main></main>
     <aside data-testid="now-playing-bar" data-testadtype="ad-type-none"><div id="bar"></div>
     <div data-testid="volume-bar"><input type="range" min="0" max="1" step="0.1" value="0.5"></div>
-    <button data-testid="control-button-shuffle" aria-checked="false"></button><button data-testid="control-button-repeat" aria-checked="false"></button>
-    <button data-testid="control-button-skip-forward"></button><button data-testid="control-button-skip-back"></button><button data-testid="control-button-playpause" disabled>${old ? '' : `<svg><path d="${PAUSE}"></path></svg>`}</button>
+    <div data-testid="player-controls"><div data-testid="general-controls">${old ? '<button data-testid="control-button-shuffle" aria-checked="false"></button>' : '<button id="mix" class="encore-internal-color-text-subdued" aria-label="Zufall"></button>'}<button data-testid="control-button-skip-back"></button>
+    <button data-testid="control-button-skip-forward"></button><button data-testid="control-button-repeat" aria-checked="false"></button></div></div>
+    <button data-testid="control-button-playpause" disabled>${old ? '' : `<svg><path d="${PAUSE}"></path></svg>`}</button>
     <div data-testid="playback-position">0:10</div><div data-testid="playback-duration">3:20</div>
     <div data-testid="playback-progressbar"><input type="range" min="0" max="200000" value="10000"></div></aside></body>`, { url: 'https://open.spotify.com/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, d = w.document, out = [], clicks = [], media = { playbackState: 'none', metadata: null };
@@ -51,7 +58,14 @@ async function open({ signed, config = true, slow = 150, store = {}, old = false
   w.OffscreenCanvas = class { }; w.fetch = async () => { throw new Error('no pictures here'); };
   w.chrome = { webview: { postMessage: m => out.push(m.split(FS)), addEventListener: (_, f) => hear = f } };
   for (const k in store) w.localStorage.setItem('flamingo-' + k, store[k]);
-  const render = () => { if (w.closed || !w.location) return; d.querySelector('main').innerHTML = (pages[w.location.pathname] || (() => ''))(); };
+  const render = () => {
+    if (w.closed || !w.location) return;
+    if (w.steps && w.location.pathname === '/track/c9') { // the heading changes first, twice, while the page before keeps its button
+      const h = d.querySelector('main h1'), show = pages['/track/c9'];
+      h.textContent = 'Loading'; setTimeout(() => h.textContent = 'Song c9', 300); setTimeout(() => { d.querySelector('main').innerHTML = show(); }, 900);
+      return;
+    }
+    d.querySelector('main').innerHTML = (pages[w.location.pathname] || (() => ''))(); };
   w.addEventListener('popstate', () => { const mine = ++turn; setTimeout(() => { if (mine === turn) render(); }, slow); }); // what was there stays until the new page has come
   const big = d.querySelector('[data-testid="control-button-playpause"]');
   const plays = on => { if (old) media.playbackState = on ? 'playing' : 'paused'; else big.querySelector('path').setAttribute('d', on ? PAUSE : PLAY); w.playing = on; big.disabled = false; };
@@ -61,11 +75,20 @@ async function open({ signed, config = true, slow = 150, store = {}, old = false
   };
   d.addEventListener('click', e => {
     const b = e.target.closest('button'), r = b?.closest('[data-testid="tracklist-row"], [data-encore-id="listRow"]'), name = r?.querySelector('a').textContent;
+    if (r) w.pressed = r.querySelector('a').getAttribute('href');
     clicks.push(name ? (b.dataset.testid || 'play') + ' ' + name : b?.id || b?.dataset.testid || e.target.textContent);
     if (name && !b.hasAttribute('aria-checked') && (!b.dataset.testid || b.dataset.testid === 'play-button')) setTimeout(load, late, name);
-    if (b?.id === 'own') setTimeout(load, late, 'Song b1');
+    if (b?.id === 'own') setTimeout(load, late, words1(d));
     if (b?.dataset.testid === 'more-button') setTimeout(() => d.body.insertAdjacentHTML('beforeend', '<div id="menu">' + ['Add to queue', 'Go to artist', 'Share', 'Report'].map(t => `<button role="menuitem">${t}</button>`).join('') + '</div>'), 50);
     if (b?.dataset.testid === 'control-button-playpause') plays(!w.playing);
+    if (b?.dataset.testid === 'control-button-shuffle') b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true');
+    // Shuffle: 0 off, 1 on, 2 smart. Its colour is all it shows. With a menu, choosing what is on turns it off.
+    const mix = n => { w.mixed = n; const m = d.getElementById('mix'); m.className = 'encore-internal-color-text-' + (n ? 'bright-accent' : 'subdued'); m.setAttribute('aria-label', 'Zufall ' + n); };
+    if (b?.id === 'mix' && b.getAttribute('aria-disabled') !== 'true') {
+      if (w.menuForMix) d.body.insertAdjacentHTML('beforeend', '<div id="menu">' + [1, 2].map(n => `<button role="menuitemradio" id="mix${n}" aria-checked="${w.mixed === n}">m</button>`).join('') + '</div>');
+      else setTimeout(mix, 100, ((w.mixed || 0) + 1) % (w.smart ? 3 : 2));
+    }
+    if (/^mix[12]$/.test(b?.id)) { d.getElementById('menu').remove(); mix(w.mixed === +b.id[3] ? 0 : +b.id[3]); }
   });
   d.addEventListener('mouseover', e => { if (e.target.className === 'hover' && !e.target.querySelector('button')) setTimeout(() => e.target.insertAdjacentHTML('afterbegin', '<button>p</button>'), 150); });
   d.addEventListener('keydown', e => { if (e.key === 'Escape') d.getElementById('menu')?.remove(); });
@@ -131,13 +154,16 @@ const parts = {
     want(p.w.playing === false && p.state()?.[1] === '0' && p.clicks.join() === 'control-button-playpause', 'the play button pauses');
     await p.tell(800, 'toggle');
     want(p.w.playing === true && p.state()?.[1] === '1', 'and plays');
+    await p.tell(300, 'pause'); await p.tell(200, 'next'); p.d.querySelector('[data-testid="control-button-playpause"]').click();
+    await wait(1400);
+    want(p.w.playing === true, 'a skip after a pause plays, and is not stopped again');
     p.d.querySelector('[data-testid="now-playing-bar"]').dataset.testadtype = 'ad-type-ad';
     await p.tell(1300, 'volume', 30);
     want(p.state()?.[2] === '1', 'an advert is known');
     p.d.querySelector('[data-testid="now-playing-bar"]').dataset.testadtype = 'ad-type-none';
     p.clicks.length = 0;
-    await p.tell(200, 'next'); await p.tell(200, 'prev'); await p.tell(200, 'shuffle'); await p.tell(200, 'repeat');
-    want(p.clicks.join() === 'control-button-skip-forward,control-button-skip-back,control-button-shuffle,control-button-repeat', 'next, back, shuffle, repeat');
+    await p.tell(200, 'next'); await p.tell(200, 'prev'); await p.tell(700, 'shuffle'); await p.tell(200, 'repeat');
+    want(p.clicks.join() === 'control-button-skip-forward,control-button-skip-back,mix,control-button-repeat', 'next, back, shuffle, repeat');
     await p.tell(300, 'volume', 60); await p.tell(300, 'duck', 1);
     want(Math.abs(bar.value - 0.24) < 0.001 && p.w.localStorage.getItem('flamingo-volume') === '60', 'quieter for speech');
     await p.tell(300, 'duck', 0);
@@ -153,6 +179,57 @@ const parts = {
     await p.tell(1200, 'view', 2);
     want(p.names() === 'Song q1,Song q2', 'queue');
     p.close();
+  },
+  async rightSong() {
+    const p = await open({ signed: true });
+    await wait(500);
+    await p.tell(1200, 'search', '', 'twins');
+    want(p.names().startsWith('Song w,Song w'), 'two songs with the same title and artist are both listed');
+    await p.tell(1200, 'play', 1);
+    want(p.w.pressed === '/track/w2', 'the second one plays the second one');
+    await p.tell(1200, 'play', 0);
+    want(p.w.pressed === '/track/w1', 'and the first one the first');
+    await p.tell(1200, 'search', '', 'twincards'); p.clicks.length = 0;
+    await p.tell(1200, 'play', 1);
+    want(p.clicks.join() === 'w4', 'cards too');
+    p.close();
+    const q = await open({ signed: true, store: { searches: '[]' } });
+    await wait(500);
+    q.d.querySelector('nav').innerHTML = '<p id="listrow-title-spotify:playlist:p2">Mixed</p>';
+    await q.tell(700, 'view', 1); await q.tell(1800, 'play', 1);
+    q.w.steps = true; q.clicks.length = 0;
+    const at = q.page().items.findIndex(i => i[0] === 'Song c9');
+    await q.tell(3200, 'play', at);
+    want(at > 0 && q.clicks.join() === 'own' && q.state()?.[1] === '1', 'a heading that changes first: the old page\'s button is never pressed, the song\'s own is');
+    q.close();
+  },
+  async shuffle() {
+    const p = await open({ signed: true });
+    await wait(500);
+    await p.tell(1200, 'shuffle');
+    want(p.said() === 'Play a song first' && !p.clicks.length, 'shuffle with nothing open says so');
+    await p.tell(700, 'view', 1); await p.tell(1800, 'play', 1); await p.tell(1500, 'play', 2);
+    const on = () => p.state()?.[11];
+    p.clicks.length = 0;
+    await p.tell(1500, 'shuffle'); want(p.w.mixed === 1 && on() === '1', 'shuffle on, and the panel knows');
+    await p.tell(1500, 'shuffle'); want(p.w.mixed === 0 && on() === '0' && p.clicks.join() === 'mix,mix', 'and off, one press each');
+    p.w.smart = true;
+    await p.tell(1500, 'shuffle'); want(p.w.mixed === 1, 'with Smart Shuffle: plain shuffle on');
+    await p.tell(1800, 'shuffle'); want(p.w.mixed === 0 && on() === '0', 'and off, past Smart Shuffle');
+    p.w.menuForMix = true;
+    await p.tell(1500, 'shuffle'); want(p.w.mixed === 1 && !p.d.getElementById('menu'), 'from its menu: on');
+    await p.tell(1500, 'shuffle'); want(p.w.mixed === 0 && !p.d.getElementById('menu'), 'and off');
+    const b = p.d.getElementById('mix');
+    b.setAttribute('aria-disabled', 'true'); p.clicks.length = 0;
+    await p.tell(1800, 'shuffle'); want(!p.clicks.length && p.said() === 'Spotify has shuffle locked right now', 'locked: not pressed, and it says so');
+    b.dataset.testid = 'control-button-playback-speed'; b.removeAttribute('aria-disabled');
+    await p.tell(1800, 'shuffle'); want(!p.clicks.length && p.said() === 'Shuffle was not found', 'a podcast\'s speed is not shuffle');
+    p.close();
+    const o = await open({ signed: true, old: true });
+    await wait(500); await o.tell(700, 'view', 1); await o.tell(1800, 'play', 1); await o.tell(1500, 'play', 2); o.clicks.length = 0;
+    await o.tell(1500, 'shuffle'); want(o.clicks.join() === 'control-button-shuffle' && o.state()?.[11] === '1', 'the button as it was before still works: on');
+    await o.tell(1500, 'shuffle'); want(o.clicks.length === 2 && o.state()?.[11] === '0', 'and off');
+    o.close();
   },
   async pause() {
     const p = await open({ signed: true, slow: 900 });

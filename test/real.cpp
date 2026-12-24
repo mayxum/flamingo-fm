@@ -9,7 +9,7 @@ static int bad;
 static void want(bool ok, const char *what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); fflush(stdout); bad += !ok; }
 static FmShared *s;
 static HANDLE command_event;
-static void command(int type, int arg = 0) { FmCommand c = {}; c.type = type; c.arg = arg; fm_push(s, c); SetEvent(command_event); }
+static void command(int type, int arg = 0, const wchar_t *text = L"") { FmCommand c = {}; c.type = type; c.arg = arg; wcsncpy(c.text, text, 127); fm_push(s, c); SetEvent(command_event); }
 template <class F> static bool until(int seconds, F f) { for (int i = 0; i < seconds * 10; i++) { if (f()) return true; Sleep(100); } return false; }
 static std::wstring folder;
 static std::string log_text() { std::string t; if (FILE *f = _wfsopen((folder + L"\\player.log").c_str(), L"rb", 0x40)) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f))) t.append(b, n); fclose(f); } return t; }
@@ -45,6 +45,21 @@ int wmain(int, wchar_t **a) {
     PostMessageW(w, WM_CLOSE, 0, 0);
     want(until(10, [&] { return !flag(F_WINDOW); }), "it closes");
     if (service != SV_APPLE) want(until(60, home), "and Home loads again after a sign-in that was given up");
+    if (service == SV_YOUTUBE) { // it plays without an account, so its buttons can be tried
+        command(CMD_SEARCH, 0, L"abba");
+        want(until(30, [&] { return s->state.view == VIEW_SEARCH && !flag(F_BUSY) && s->state.count > 5; }), "search");
+        command(CMD_PLAY, 1);
+        want(until(40, [&] { return flag(F_PLAYING); }), "a song plays, or the advert before it");
+        Sleep(3000);
+        command(CMD_SHUFFLE); want(until(10, [&] { return s->state.shuffle == 1; }), "shuffle on");
+        command(CMD_SHUFFLE); want(until(10, [&] { return s->state.shuffle == 0; }), "and off");
+        command(CMD_REPEAT); want(until(10, [&] { return s->state.repeat == REPEAT_ALL; }), "repeat all");
+        command(CMD_REPEAT); want(until(10, [&] { return s->state.repeat == REPEAT_ONE; }), "repeat one");
+        command(CMD_REPEAT); want(until(10, [&] { return s->state.repeat == REPEAT_OFF; }), "repeat off");
+        command(CMD_PLAY, 2); Sleep(150); command(CMD_PAUSE); Sleep(8000);
+        want(!flag(F_PLAYING), "a pause right after choosing a song holds");
+        command(CMD_RESUME); want(until(20, [&] { return flag(F_PLAYING); }), "and it goes on after it");
+    }
     SetEvent(quit);
     want(WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0, "it ends when it is told to");
     if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);

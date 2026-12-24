@@ -20,6 +20,7 @@ const signedIn = () => {
 const seconds = t => { const n = String(t || '').match(/\d+/g); return n ? n.reduce((s, v) => s * 60 + +v, 0) : 0; };
 
 // ---- going to a page, and what is on it ----
+const heading = () => words($('entityTitle') || main().querySelector('h1'));
 const looks = () => [words($('entityTitle') || main().querySelector('h1')), main().querySelector(ROW + ' a[href*="/track/"]')?.getAttribute('href'), main().querySelector(CARD)?.getAttribute('aria-labelledby'), all(ROW, main()).length, all(CARD, main()).length, main().querySelector(LINE + ' [data-testid="title"] a')?.getAttribute('href'), all(LINE, main()).length].join('|');
 const there = path => decodeURI(location.pathname).replace(/^\/intl-[a-z]+/, '') === decodeURI(path);
 async function settle(before, some) { // until the page shows something new and stops changing. some: called as soon as there is something
@@ -78,11 +79,14 @@ function listed(e, page) { // the same for a line of the new search page
 }
 const song = (it, e) => it?.play ? { ...it, key: key(it.title, artists(e)), menu: !!$('more-button', e) } : it;
 const read = (e, page) => (e.matches(ROW) ? row : e.matches(LINE) ? listed : card)(e, page);
-const same = (a, b) => !!b && (a.card ? a.card === b.card : !b.card && a.key === b.key && (!a.at || a.at === b.at));
+const idOf = i => (i.href || i.card || '').match(/track[/:](\w+)/)?.[1]; // two songs can have the same title and artist
+const as = i => i.at + '|' + (idOf(i) || i.card || i.key);
+// The place counts too: a playlist can hold a song twice.
+const same = (a, b) => !!b && (idOf(a) && idOf(b) ? idOf(a) === idOf(b) : a.card || b.card ? a.card === b.card : a.key === b.key) && (!a.at || a.at === b.at);
 function take(p, page) { // the songs, then the cards; each once
-  const seen = new Set(p.items.map(i => i.at ? i.at + i.key : i.card || i.key));
+  const seen = new Set(p.items.map(as));
   let n = 0;
-  const add = i => { const k = i && (i.at ? i.at + i.key : i.card || i.key); if (i && !seen.has(k)) { seen.add(k); p.items.push(i); n++; } };
+  const add = i => { const k = i && as(i); if (i && !seen.has(k)) { seen.add(k); p.items.push(i); n++; } };
   for (const kind of [ROW, LINE, CARD]) for (const e of all(kind, main())) add(read(e, page));
   return n;
 }
@@ -100,13 +104,14 @@ function further(p, page) { // the page fills as it is scrolled
 }
 const open = (p, page, long = true) => alone(async () => {
   const whole = () => /^\/(playlist|album|artist|collection)\b/.test(page) && mainPlay();
-  const top = () => { if (whole() && !p.items[0]?.whole) p.items.unshift({ title: 'Play all', sub: '', play: true, page, whole: true }); };
+  const top = () => { if (whole() && !p.items[0]?.whole) p.items.unshift({ title: 'Play all', sub: '', play: true, page, whole: true, head: heading() }); };
   await visit(page, () => { take(p, page); top(); p.early?.(); });
   const title = words($('entityTitle')) || (/^\/artist\//.test(page) && words(main().querySelector('h1')));
   if (title) p.head = title;
   take(p, page);
   if (!p.items.length) return 'Nothing here';
   top();
+  if (p.items[0].whole) p.items[0].head = heading();
   if (long) further(p, page);
 });
 
@@ -128,7 +133,8 @@ const usable = b => !!b && !b.disabled && b.getAttribute('aria-disabled') !== 't
 // The play button of a row or card: never the ones that open a menu or keep the song. Its place tells, because its name changes with the language.
 const playOf = e => [e.querySelector('button[data-testid="play-button"]'), $('media', e)?.querySelector('button'),
   e.matches(ROW) && all('button', e).find(b => !b.dataset.testid && !b.hasAttribute('aria-checked') && !b.hasAttribute('aria-haspopup'))].find(usable) || null;
-const mainPlay = () => { const b = $('action-bar-row')?.querySelector('button[data-testid="play-button"]'); return usable(b) ? b : null; };
+const bigPlay = (from = document) => $('action-bar-row', from)?.querySelector('button[data-testid="play-button"]');
+const mainPlay = from => { const b = bigPlay(from); return usable(b) ? b : null; };
 async function inPlace(it, still) { // the button on its row or card. Some come only when the mouse is there
   let e = await find(it, still);
   for (let i = 0; e && still(); i++) {
@@ -140,17 +146,23 @@ async function inPlace(it, still) { // the button on its row or card. Some come 
   }
 }
 async function onItsPage(it, still) { // a song's own page always has the button
-  const page = it.href || (it.card || '').replace('spotify:', '/').replace(':', '/'), heading = () => words($('entityTitle')) || words(main().querySelector('h1'));
+  const page = it.href || (it.card || '').replace('spotify:', '/').replace(':', '/');
   if (!page) return;
-  const before = there(page) ? '' : heading() || ' ';
-  if (before !== '') go(page);
-  for (let i = 0, off = 0; i < 80 && off < 15 && still(); i++) { // the old page can stay a moment, with its own button
-    if (heading() && (heading() === it.title || heading() !== before)) {
-      if (mainPlay()) return mainPlay();
-      if ($('action-bar-row')) off++; // it has come, but this song cannot be played
+  // The page before can stay a moment, and a heading can change ahead of the button. So: the right address, a song's page
+  // that names this song, and in it a button that was not there before.
+  const old = there(page) ? null : bigPlay();
+  if (!there(page)) go(page);
+  for (let i = 0, off = 0; i < 80 && off < 15 && still() && there(page); i++) {
+    const own = $('track-page') || main(), b = bigPlay(own);
+    if (words($('entityTitle', own) || own.querySelector('h1')) === it.title && b && b !== old) {
+      if (usable(b)) return b;
+      off++; // it has come, but this song cannot be played
     }
     await sleep(100);
   }
+}
+async function whole(it, still) { // the button of a playlist or album: only once its own heading is there
+  for (let i = 0; i < 50 && still(); i++) { if (heading() === it.head && mainPlay()) return mainPlay(); await sleep(100); }
 }
 const start_ = it => {
   const still = latest();
@@ -159,7 +171,7 @@ const start_ = it => {
     needAccount();
     await visit(it.page);
     if (!still()) return;
-    let b = it.whole ? mainPlay() : await inPlace(it, still).catch(log), from = it.page;
+    let b = it.whole ? await whole(it, still) : await inPlace(it, still).catch(log), from = it.page;
     if (!b && !it.whole && still()) { log('no play button on ' + it.page.split('/')[1]); b = await onItsPage(it, still); from = location.pathname; }
     if (!still()) return;
     if (!b) throw Object.assign(new Error('nothing to press: ' + about()), { plain: 'Spotify can\'t play this one' });
@@ -177,7 +189,7 @@ function slide(input, part) { // a slider of the page, moved the way React notic
   for (const n of ['input', 'change']) input.dispatchEvent(new Event(n, { bubbles: true }));
 }
 const volumeBar = () => $('volume-bar')?.querySelector('input[type="range"]');
-const press = id => { const b = $(id); if (usable(b)) { b.click(); setTimeout(report, 600); } };
+const press = (id, locked) => { const b = $(id); if (usable(b)) { b.click(); setTimeout(report, 600); } else if (b && locked && widget()) told(locked); };
 const widget = () => document.querySelector('[data-testid^="now-playing-widget"]'); // its name ends in a version
 const position = () => seconds($('playback-position')?.textContent);
 const duration = () => { const t = $('playback-duration')?.textContent || ''; return t.trim().startsWith('-') ? position() + seconds(t) : seconds(t); };
@@ -199,6 +211,34 @@ function playing() {
 const about = () => [...new Set(all('[data-testid="now-playing-bar"] [data-testid]').map(e => e.dataset.testid + (e.disabled ? '(off)' : '')))].join(' ') + ', session ' + navigator.mediaSession.playbackState;
 const likeButton = () => widget()?.querySelector('button[aria-checked]:not([role="switch"])'); // the switch next to it is "not for me"
 const CHECK = { true: 1, mixed: 2 };
+// Since December 2026 the shuffle button has no test id: it is the one before "back", and only its color tells whether it is on.
+// (A podcast has its speed there, which does have one.)
+function shuffleButton() {
+  const old = $('control-button-shuffle'), back = $('control-button-skip-back');
+  const first = back?.closest('[data-testid="general-controls"], [data-testid="player-controls"]')?.querySelector('button');
+  return old || (first && first !== back && !first.dataset.testid ? first : null);
+}
+const shuffled = (b = shuffleButton()) => !!b && (b.hasAttribute('aria-checked') ? b.getAttribute('aria-checked') === 'true' : /bright-accent/i.test(b.className));
+async function shuffle() {
+  const until = async (n, ok) => { for (let i = 0; i < n && !ok(); i++) await sleep(100); return ok(); };
+  if (!widget()) return told('Play a song first');
+  if (!await until(10, () => usable(shuffleButton()))) { // off for a moment while a song loads
+    if (shuffleButton()) return told('Spotify has shuffle locked right now');
+    throw Object.assign(new Error('no shuffle button: ' + about()), { plain: 'Shuffle was not found' });
+  }
+  const on = !shuffled(), choices = () => all('[role="menuitemradio"]');
+  for (let i = 0; i < 3 && shuffled() !== on; i++) { // from shuffle to off may lead past Smart Shuffle
+    const was = shuffleButton().outerHTML;
+    if (!usable(shuffleButton())) break;
+    shuffleButton().click();
+    if (!await until(20, () => choices().length || shuffleButton()?.outerHTML !== was)) break; // never a second press on top of a slow first one
+    // Premium may get a small menu: shuffle, Smart Shuffle. Pressing the one that is on turns it off.
+    const pick = on ? choices()[0] : choices().find(e => e.getAttribute('aria-checked') === 'true');
+    if (pick) { pick.click(); await until(10, () => shuffled() === on); }
+    if (choices().length) shut();
+  }
+  if (shuffled() !== on) told('Spotify did not change shuffle');
+}
 
 // ---- a song's menu: the page's own, without what makes no sense here ----
 const NOT_HERE = /share|credits|report|desktop|remove|delete|exclude|embed|jam|canvas|sleep/i;
@@ -253,14 +293,14 @@ service = {
     const ad = !!w && (said ? said === 'ad-type-ad' : !!$('control-button-skip-forward')?.disabled && !artists(w));
     return { playing: playing(), ad, pos: position(), dur: duration(), id: title ? key(title, artist) : '', title, artist,
       art: meta?.artwork?.at(-1)?.src || w?.querySelector('img')?.src || '',
-      liked: likeButton()?.getAttribute('aria-checked') === 'true', shuffle: $('control-button-shuffle')?.getAttribute('aria-checked') === 'true',
+      liked: likeButton()?.getAttribute('aria-checked') === 'true', shuffle: shuffled(),
       repeat: CHECK[$('control-button-repeat')?.getAttribute('aria-checked')] || 0, debug: 'session ' + navigator.mediaSession.playbackState };
   },
   isNow: i => i.now ?? (!!i.key && i.key === track),
   volume: () => { const v = volumeBar(); return v ? Math.round((v.value - (+v.min || 0)) / ((+v.max || 1) - (+v.min || 0)) * 100) : 0; },
   setVolume: v => slide(volumeBar(), v / 100),
   toggle: () => { if (!playing()) return commands.resume(); stop(); return service.pause(); },
-  next: () => press('control-button-skip-forward'),
+  next: () => press('control-button-skip-forward', 'Spotify allows no skip right now'),
   prev: () => press('control-button-skip-back'),
   seekBy: s => slide($('playback-progressbar')?.querySelector('input[type="range"]'), Math.max(0, Math.min(1, (position() + s) / (duration() || 1)))),
   like() {
@@ -271,8 +311,8 @@ service = {
     b.click();
     told('Added to your liked songs');
   },
-  shuffle: () => press('control-button-shuffle'),
-  repeat: () => press('control-button-repeat'),
+  shuffle,
+  repeat: () => press('control-button-repeat', 'Spotify has repeat locked right now'),
   pause: () => { stopped = Date.now(); if (playing()) press('control-button-playpause'); },
   async resume() {
     const still = latest();

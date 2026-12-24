@@ -192,8 +192,8 @@ function lines(p, words) { // a text, cut to the panel's width
 const wrong = e => { told(service.why?.(e) || 'That did not work'); log(e); };
 const commands = {
   toggle: () => service.toggle(),
-  next: () => service.next(),
-  prev: () => service.prev(),
+  next: () => { wanted = true; return service.next(); }, // a skip starts the next song, also after a pause
+  prev: () => { wanted = true; return service.prev(); },
   seekby: a => service.seekBy(+a),
   volume: a => { kept.set('volume', +a); if (loud !== null) loud = +a; return service.setVolume(loud !== null ? Math.round(loud * 0.4) : +a); },
   like: () => service.like(),

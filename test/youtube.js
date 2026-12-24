@@ -16,7 +16,9 @@ const row = (id, list) => ({ musicResponsiveListItemRenderer: {
     { menuServiceItemRenderer: { text: T('Delete it'), serviceEndpoint: { playlistEditEndpoint: {} } } }] } } } });
 const tile = (name, id) => ({ musicTwoRowItemRenderer: { title: T(name), subtitle: T('Playlist'), navigationEndpoint: browse(id) } });
 const next = token => ({ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token } } } });
+let homeLate = 0; // how long Home takes
 async function fetchPage(p, b) {
+  if (b.browseId === 'FEmusic_home' && homeLate) { await wait(homeLate); return { contents: [row('home', 'PLhome')] }; }
   calls.push([p, b]);
   if (b.continuation === 'part2') return { onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: [row('c', 'PL1')] } }] };
   if (b.browseId === 'VLPL1') return { contents: { musicResponsiveHeaderRenderer: { title: T('My list'), secondSubtitle: T('3 songs'), buttons: [{ musicPlayButtonRenderer: { playNavigationEndpoint: watch('a', 'PL1') } }] },
@@ -29,12 +31,17 @@ async function fetchPage(p, b) {
   return {};
 }
 const dispatched = [], app = { networkManager: { fetch: fetchPage }, dispatchEvent: e => went.push(e.detail.endpoint) };
-const queue = { queue: { store: { store: { getState: () => ({ queue: { items: [1, 2], selectedItemIndex: 0, nextQueueItemId: 7, queueContextParams: 'ctx' } }), dispatch: a => dispatched.push(a) } } } };
+const queue = { queue: { store: { store: { getState: () => ({ queue: { ...kept, items: [1, 2], selectedItemIndex: 0, nextQueueItemId: 7, queueContextParams: 'ctx' } }), dispatch: a => dispatched.push(a) } } } };
 const barEl = { shuffleOn: false, repeatMode: 'NONE', onShuffleButtonClick() { this.shuffleOn = !this.shuffleOn; }, onRepeatButtonClick() { this.repeatMode = 'ALL'; } };
 let volume = 100;
 const mp = { getPlayerState: () => 1, getVideoData: () => ({ video_id: 'b', title: 'Song b', author: 'Artist' }), classList: { contains: () => false }, getCurrentTime: () => 5, getDuration: () => 200, getVolume: () => volume, setVolume: v => volume = v, isMuted: () => false, unMute() { }, nextVideo() { }, previousVideo() { } };
-const document = { getElementById: () => mp, readyState: 'complete', visibilityState: 'hidden', addEventListener() { }, querySelectorAll: () => [],
-  querySelector: s => s === 'ytmusic-app' ? app : s === 'ytmusic-player-bar' ? barEl : s === '#queue' ? queue : s === '#movie_player video' ? film : null };
+// The new player bar: no functions, only buttons. The queue holds what is on.
+let newBar = false;
+const kept = { shuffleEnabled: false, repeatMode: 'NONE' }, toggle = press => ({ on: false, click() { press(this); }, getAttribute(n) { return n === 'aria-pressed' ? String(this.on) : null; } });
+const likes = toggle(b => b.on = !b.on), miniButtons = [toggle(b => b.on = kept.shuffleEnabled = !kept.shuffleEnabled), toggle(b => { kept.repeatMode = { NONE: 'ALL', ALL: 'ONE', ONE: 'NONE' }[kept.repeatMode]; b.on = kept.repeatMode !== 'NONE'; })];
+const heard = {}; // what the page listens to
+const document = { getElementById: () => mp, readyState: 'complete', visibilityState: 'hidden', addEventListener(n, f) { (heard[n] ??= []).push(f); }, querySelectorAll: s => newBar && s.startsWith('ytmusic-miniplayer') ? miniButtons : [],
+  querySelector: s => s === 'ytmusic-app' ? app : s === 'ytmusic-player-bar' ? (newBar ? null : barEl) : newBar && s === 'ytmusic-miniplayer like-button-view-model button' ? likes : s === '#queue' ? queue : s === '#movie_player video' ? film : null };
 const film = { paused: false, ended: false, currentTime: 5, readyState: 4 };
 store['flamingo-volume'] = '15';
 const w = { document, location: { hostname: 'music.youtube.com', search: '' }, navigator: { mediaSession: {} }, setTimeout, URLSearchParams, CustomEvent: class { constructor(n, o) { Object.assign(this, o); } }, console,
@@ -77,6 +84,20 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   mp.getVideoData = () => ({}); store['flamingo-last'] = 'v1 PL1'; went.length = 0;
   await tell('toggle');
   want(went[0]?.watchEndpoint.videoId === 'v1' && pressed.length === 1, 'with nothing open it plays the last song');
+  // Nothing was ever played: it starts with Home, unless something else was asked for while Home was on its way.
+  delete store['flamingo-last']; homeLate = 900; went.length = 0;
+  const ids = () => went.map(e => e.watchEndpoint?.videoId).join();
+  await tell('resume'); await wait(600);
+  want(ids() === 'home', 'nothing played yet: the first song of Home');
+  went.length = 0; hear({ data: 'resume' }); await wait(100);
+  await tell('play', 2); await wait(600);
+  want(ids() === 'a', 'a song chosen while Home was still on its way is not replaced');
+  went.length = 0; hear({ data: 'resume' }); await wait(100);
+  await tell('pause'); await wait(600);
+  want(ids() === '', 'nor does a pause get overtaken');
+  went.length = 0; hear({ data: 'resume' }); await wait(100); hear({ data: 'pause' }); await wait(100); hear({ data: 'resume' }); await wait(1500);
+  want(ids() === 'home', 'paused and resumed meanwhile: it starts once');
+  homeLate = 0;
   mp.getVideoData = full;
   await tell('back');
   want(page().depth === '0' && page().row === '5', 'back at the library, on the playlist');
@@ -90,6 +111,22 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   await tell('shuffle'); await tell('repeat');
   const st = out.filter(m => m[0] === 'state').at(-1);
   want(st[11] === '1' && st[12] === '1', 'shuffle and repeat are reported');
+  newBar = true;
+  const now = () => out.filter(m => m[0] === 'state').at(-1);
+  await tell('shuffle'); want(now()[11] === '1' && kept.shuffleEnabled, 'the new player bar: shuffle on');
+  await tell('shuffle'); want(now()[11] === '0' && !kept.shuffleEnabled, 'and off');
+  const modes = []; for (let i = 0; i < 3; i++) { await tell('repeat'); modes.push(now()[12]); }
+  want(modes.join() === '1,2,0', 'repeat all, one, off');
+  await tell('like'); want(now()[6] === '1', 'like');
+  newBar = false;
+  // A song still loads when the pause comes: its start is stopped. A skip after a pause does start the next one.
+  pressed.length = 0; const begins = () => heard.playing.forEach(f => f({}));
+  await tell('view', 1); await tell('play', 5); await tell('play', 2); await tell('pause'); begins();
+  want(pressed.join() === 'pause,pause', 'a song that starts after the pause is stopped');
+  mp.nextVideo = () => pressed.push('next'); pressed.length = 0;
+  await tell('pause'); await tell('next'); begins();
+  want(pressed.join() === 'pause,next', 'a skip after a pause plays');
+  await tell('back');
   await tell('volume', 35);
   want(store['flamingo-volume'] === '35' && volume === 35, 'the volume is kept');
   await tell('duck', 1);

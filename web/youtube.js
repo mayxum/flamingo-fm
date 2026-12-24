@@ -6,6 +6,18 @@ const bar = () => document.querySelector('ytmusic-player-bar');
 const player = () => document.getElementById('movie_player');
 const video = () => document.querySelector('#movie_player video');
 const runs = t => (t?.runs || []).map(r => r.text).join('') || t?.simpleText || '';
+// Some people get a new player bar (seen in December 2026) without the old one's functions. Its buttons that can be on or off
+// say so themselves: shuffle is the first of them, repeat the last. What is on, the queue knows in both.
+const mini = which => [...document.querySelectorAll('ytmusic-miniplayer ytmusic-wiz-player-controls button[aria-pressed]')].at(which);
+const likeButton = () => document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer #button-shape-like button') || document.querySelector('ytmusic-miniplayer like-button-view-model button');
+const queued = () => queueStore()?.getState?.().queue;
+function flip(name, button) { // shuffle or repeat
+  const b = bar();
+  if (b?.[name]) return b[name]();
+  if (!button) return queued()?.items?.length ? Promise.reject(new Error('no button for ' + name)) : told('Play a song first');
+  button.click();
+}
+let stopped = 0; // when the last pause came
 const playing = () => { const v = video(); return !!v && !v.paused && !v.ended; };
 const signedIn = () => !!window.ytcfg?.get('LOGGED_IN');
 
@@ -122,7 +134,7 @@ function offers(menu) {
     const e = v.navigationEndpoint || v.serviceEndpoint || (on ? v.toggledServiceEndpoint : v.defaultServiceEndpoint);
     if (!name || !e) continue;
     const add = (goes, sub) => out.push({ title: name, sub, goes });
-    if (plays(e)) add(() => { back(); play(e); });
+    if (plays(e)) add(() => { back(); start({ play: e }); });
     else if (opens(e)) add(() => { tabs[view].pop(); push(view, '', p => browse(p, e)); });
     else if (e.queueAddEndpoint) add(() => enqueue(e.queueAddEndpoint));
     else if (e.likeEndpoint?.target) add(async () => {
@@ -136,7 +148,7 @@ function offers(menu) {
 }
 async function enqueue(e) {
   const { videoId, videoIds, playlistId, onEmptyQueue } = e.queueTarget || {}, store = queueStore(), q = store?.getState().queue;
-  if (!q?.items.length) { back(); if (onEmptyQueue) play(onEmptyQueue.watchEndpoint && !onEmptyQueue.watchEndpoint.videoId ? { watchPlaylistEndpoint: { playlistId } } : onEmptyQueue); return; }
+  if (!q?.items.length) { back(); if (onEmptyQueue) start({ play: onEmptyQueue.watchEndpoint && !onEmptyQueue.watchEndpoint.videoId ? { watchPlaylistEndpoint: { playlistId } } : onEmptyQueue }); return; }
   const next = e.queueInsertPosition === 'INSERT_AFTER_CURRENT_VIDEO';
   await act(async () => {
     const r = await load('/music/get_queue', { queueContextParams: q.queueContextParams, queueInsertPosition: e.queueInsertPosition, ...(playlistId ? { playlistId } : { videoIds: videoIds || [videoId] }) });
@@ -166,7 +178,11 @@ async function lyrics(p, videoId) {
 const stillThere = () => { const b = document.querySelector('ytmusic-you-there-renderer button'); return b?.offsetParent ? b : null; };
 service = {
   name: 'YouTube Music',
-  async ready() { for (let i = 0; i < 150 && !app()?.networkManager?.fetch; i++) await sleep(100); },
+  async ready() {
+    // A song that was still loading when the pause came would start after it.
+    for (const n of ['play', 'playing']) document.addEventListener(n, () => { if (!wanted && Date.now() - stopped < 10000) player()?.pauseVideo?.(); }, true);
+    for (let i = 0; i < 150 && !app()?.networkManager?.fetch; i++) await sleep(100);
+  },
   signedIn,
   now() {
     const p = player();
@@ -175,40 +191,35 @@ service = {
     // While an ad runs, the page's media details are the ad's, so the song's own are used.
     const ad = p.classList.contains('ad-showing'), own = !ad && p.getDuration?.() && meta;
     return { playing: playing(), ad, pos: p.getCurrentTime?.(), dur: p.getDuration?.(), id: data.video_id || '',
-      liked: document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status') === 'LIKE',
+      liked: document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status') === 'LIKE' || (!bar() && likeButton()?.getAttribute('aria-pressed') === 'true'),
       title: (own && meta.title) || data.title, artist: (own && meta.artist) || data.author,
       art: (meta?.artwork?.at(-1)?.src || '').replace(/=w\d+-h\d+/, '=w160-h160'),
-      shuffle: bar()?.shuffleOn, repeat: Math.max(0, ['NONE', 'ALL', 'ONE'].indexOf(bar()?.repeatMode)),
+      shuffle: bar()?.shuffleOn ?? queued()?.shuffleEnabled, repeat: Math.max(0, ['NONE', 'ALL', 'ONE'].indexOf(bar()?.repeatMode ?? queued()?.repeatMode)),
       debug: `muted ${p.isMuted?.() ? 1 : 0} ${document.visibilityState} media ${(v?.currentTime || 0).toFixed(1)} ready ${v?.readyState ?? -1}` };
   },
   remember: id => kept.set('last', id + ' ' + (new URLSearchParams(location.search).get('list') || '')),
   isNow: i => i.now ?? (!!i.vid && i.vid === track),
   volume: () => player()?.getVolume?.() ?? 0,
   setVolume: v => { const p = player(); if (kept.get('volume') !== null) p?.unMute?.(); p?.setVolume?.(v); },
-  toggle() {
-    const p = player(), still = stillThere();
-    if (still) return still.click();
-    if (!p?.getVideoData?.()?.video_id) { wanted = true; return service.resume(); } // nothing is open yet
-    if (p) playing() ? p.pauseVideo() : p.playVideo();
-  },
+  toggle: () => { if (!playing() || !player()?.getVideoData?.()?.video_id) return commands.resume(); stop(); return service.pause(); },
   next: () => player()?.nextVideo(),
   prev: () => player()?.previousVideo(),
   seekBy: s => { const p = player(); p?.seekTo(Math.max(0, p.getCurrentTime() + s), true); },
-  like: () => document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer #button-shape-like button')?.click(),
-  shuffle: () => bar()?.onShuffleButtonClick?.(),
-  repeat: () => bar()?.onRepeatButtonClick?.(),
-  pause: () => player()?.pauseVideo?.(),
+  like: () => likeButton()?.click(),
+  shuffle: () => flip('onShuffleButtonClick', mini(0)),
+  repeat: () => flip('onRepeatButtonClick', mini(-1)),
+  pause: () => { stopped = Date.now(); return player()?.pauseVideo?.(); },
   async resume() {
-    const p = player(), still = stillThere();
+    const p = player(), ask = stillThere(), still = latest(); // what is chosen while this waits goes first
     if (p?.isMuted?.()) p.unMute();
-    if (still) return still.click();
+    if (ask) return ask.click();
     if (p?.getVideoData?.()?.video_id) { if (!playing()) p.playVideo(); return; }
     // Nothing yet: the song from last time, or the first thing on Home.
     const [v, l] = (kept.get('last') || '').split(' ');
     for (let i = 0; i < 40 && !app()?.networkManager?.fetch; i++) await sleep(250);
-    if (v) { if (wanted) go({ watchEndpoint: { videoId: v, playlistId: l || 'RDAMVM' + v } }); return; }
+    if (v) { if (still()) go({ watchEndpoint: { videoId: v, playlistId: l || 'RDAMVM' + v } }); return; }
     const found = collect((await load('/browse', { browseId: 'FEmusic_home' })).contents, []).find(i => i.play);
-    if (found && wanted) play(found.play);
+    if (found && still()) play(found.play);
   },
   async home(p) { const r = await load('/browse', { browseId: 'FEmusic_home' }); collect(r.contents, p.items); more(p, token(r.contents)); p.parts = 2; return p.items.length ? '' : 'Nothing to show'; },
   async library(p) {
