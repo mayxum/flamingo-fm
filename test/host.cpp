@@ -196,6 +196,7 @@ int main(int, char **argv) {
     want(textures == 1 && !g_failed && corner == 0xFF161214 && middle == 0xFFFFFFFF, "the logo is made once"); { const uint64_t e = picture(0x15BE97C, station::LOGO); want(e && *(uint64_t *)e == 0x0009000000000010 && picture(0x4037A2D, station::LOGO) == e, "the wheel finds it"); }
     want(!picture(0x1000000, station::LOGO) && picture(0x15BE97C, 0x5555) == (uint64_t)&game_picture, "nothing else does, and other pictures are the game's"); want(loaded(0x13B88DC, station::LOGO) && !loaded(0x1000000, station::LOGO) && loaded(0x13B88DC, 0x5555) && !loaded(0x13B88DC, 1), "and it counts as loaded");
     puts("-- radio, in a car"); commands();
+    for (int i = 0; i < 100 && height(); i++) slow(100); // on a slow machine the panel closes before it has seen the song start, and then its card is right
     g_seated = 1; g_car_on = 1; g_index = 5; slow(300); sent("13 0 0 ;", "another station: started-by-hand music makes way");
     g_index = 22; g_retune = 1; slow(200); sent("", "retuning: not yet"); g_retune = 0; slow(300); sent("12 0 0 ;", "our station: plays"); want(gone(), "a song that was on already: no card");
     g_speech = 1; slow(150); g_speech = 0; sent("14 1 0 ;", "quieter while someone talks"); slow(900); sent("14 0 0 ;", "and back"); slow(200); want(height() == 92, "the next song: a card");
