@@ -16,7 +16,7 @@ static void key(int k) { var<char>("t_down")[k] = 1; (*var<KH>("t_key"))(k, 1, M
 static HWND panel; static BOOL CALLBACK find(HWND w, LPARAM) { wchar_t c[99]; GetClassNameW(w, c, 99); if (wcsstr(c, L"Panel-")) panel = w; return TRUE; }
 static int height() { panel = 0; EnumWindows(find, 0); RECT r = {}; if (!panel || !IsWindowVisible(panel)) return 0; GetWindowRect(panel, &r); return r.bottom - r.top; }
 static void ticks(int n);
-static bool opens() { for (int i = 0; i < 40 && height() != 776; i++) ticks(10); return height() == 776; } // the first time the fonts are read, which is slow under Wine
+static bool opens() { for (int i = 0; i < 250 && height() != 776; i++) ticks(10); return height() == 776; } // up to half a minute: the first time the fonts are read, which is slow under Wine
 static void want(bool ok, const char *what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); fflush(stdout); bad += !ok; }
 
 // ---- commands the player got ----
