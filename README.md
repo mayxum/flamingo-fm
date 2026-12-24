@@ -4,7 +4,7 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 [Download](https://github.com/mayxum/flamingo-fm/releases) · [Report a bug](https://github.com/mayxum/flamingo-fm/issues/new/choose)
 
-> **Beta:** YouTube Music has been tested in-game. Spotify and Apple Music still need more real-world testing, particularly with signed-in accounts.
+> **Apple Music is in beta:** full playback with a subscription has not been tested yet. YouTube Music and Spotify have been tested in-game on LARP.
 
 ## Features
 
@@ -17,15 +17,15 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 ## Compatibility and testing
 
-Flamingo FM targets LARP and VODKA installations with ViceHook. LARP 0.8.1 is the primary target; VODKA 0.9.2 remains a compatibility target. The latest three-service beta still needs in-game testing on both.
+Flamingo FM targets LARP and VODKA installations with ViceHook. LARP 0.8.1 is the primary target, and this version has been tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
 
 | Service | Testing status |
 | --- | --- |
-| YouTube Music | Tested in-game with the original implementation. Automated tests pass for the updated player. |
-| Spotify | Browsing and search tested. Signed-in playback still needs testing. |
-| Apple Music | Browsing, search and previews tested. Full playback with a subscription still needs testing. |
+| YouTube Music | Tested in-game on LARP with a signed-in account. |
+| Spotify | Tested in-game on LARP with a free account. Premium has not been tested. |
+| Apple Music (beta) | Browsing, search and previews tested outside the game. Full playback with a subscription still needs testing. |
 
-I don't have an Apple Music subscription, so I would especially appreciate help testing full playback. If you use Spotify or have a different GPU or controller, your feedback is welcome too. Please [open an issue](https://github.com/mayxum/flamingo-fm/issues/new/choose) if you run into a problem.
+I don't have an Apple Music subscription, so I would especially appreciate help testing full playback. If you use Spotify Premium, VODKA or a different GPU or controller, your feedback is welcome too. Please [open an issue](https://github.com/mayxum/flamingo-fm/issues/new/choose) if you run into a problem.
 
 ## Installation
 
@@ -104,7 +104,7 @@ You can browse without signing in, but playback and account features depend on t
 | --- | --- | --- |
 | YouTube Music | Playback where available, with ads | Personal library, likes and playlists |
 | Spotify | Browse and search | Playback according to your account and plan, including ads on free accounts |
-| Apple Music | Browse, search and available previews | Full playback with a subscription, pending beta testing |
+| Apple Music | Browse, search and available previews | Full playback with a subscription (beta, not tested yet) |
 
 Flamingo FM does not bypass ads, subscriptions or copy protection.
 
