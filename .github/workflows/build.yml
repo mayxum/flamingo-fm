@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   test:
-    # A release/v<version>-beta.<n> branch requests a tested prerelease.
+    # A release/v<version> or release/v<version>-beta.<n> branch requests publication after tests.
     if: github.event_name != 'create' || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/v'))
     runs-on: ubuntu-24.04
     steps:
@@ -59,18 +59,27 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
             tag="${GITHUB_REF#refs/heads/release/}"
-            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
-            # Only publish betas from a commit already on the default branch.
+            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then
+              channel=beta
+            elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              channel=stable
+              # A stable release branch is an explicit publication request.
+              test -f "docs/releases/$tag.md"
+            else
+              echo "Invalid release version: $tag"
+              exit 1
+            fi
+            # Only publish releases from a commit already on the default branch.
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main
             if git show-ref --verify --quiet "refs/tags/$tag"; then
               echo "Tag $tag already exists; refusing to overwrite it."
               exit 1
             fi
-            echo 'beta=true' >> "$GITHUB_OUTPUT"
           else
             tag="${GITHUB_REF#refs/tags/}"
-            echo 'beta=false' >> "$GITHUB_OUTPUT"
+            channel=draft
           fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
@@ -82,11 +91,11 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: out/FlamingoFM.zip
-      - name: Publish beta or prepare tagged release
+      - name: Publish requested release or prepare tagged draft
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          BETA: ${{ steps.version.outputs.beta }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
         shell: bash
         run: |
           set -euo pipefail
@@ -97,8 +106,10 @@ jobs:
           else
             options+=(--generate-notes)
           fi
-          if [[ "$BETA" == true ]]; then
+          if [[ "$CHANNEL" == beta ]]; then
             options+=(--target "$GITHUB_SHA" --prerelease --latest=false)
+          elif [[ "$CHANNEL" == stable ]]; then
+            options+=(--target "$GITHUB_SHA" --latest)
           else
             options+=(--verify-tag --draft)
           fi
