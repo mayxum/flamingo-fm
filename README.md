@@ -38,9 +38,10 @@ Flamingo FM does not go around ads, subscriptions or copy protection.
 Fair question for a mod. This is what happens:
 
 1. You choose *Sign in* in the panel, or start `mods\FlamingoFM\flamingo-player.exe`. A window opens with **the service's own website** in Microsoft Edge WebView2, the browser part of Windows.
-2. The top of that window shows the **real address** the whole time, such as `https://accounts.google.com`. The window only goes to the service's own sites and the sign-ins they offer. Anything else is stopped, and it says so.
+2. The top of that window shows the **real address** the whole time, such as `https://accounts.google.com`. The window only goes to the service's own sites and the sign-ins they offer. Anything else is stopped, and it says so. The same holds for a window that a sign-in opens.
+   Google may not accept this window. Spotify also lets you sign in on its own page, with the same email address.
 3. You type your password into that website. Flamingo FM does not read it, keep it or send it anywhere. The scripts in [`web/`](web) stop at once on every page except the three music players.
-4. The browser part remembers that you are signed in, as a browser does, in `%LOCALAPPDATA%\FlamingoFM`, on your PC only. **Sign out and erase** in the same window removes it.
+4. The browser part remembers that you are signed in, as a browser does, in `%LOCALAPPDATA%\FlamingoFM`, on your PC only. **Sign out and erase** in the same window removes it, or tells you if that did not work.
 
 There is no server, no tracking and no automatic update. You don't have to take that on trust: the source is all here, and GitHub builds the download from it in the open. To check that a download is that one:
 
@@ -101,7 +102,7 @@ A music website can change at any time, and then its part here may stop until it
 - `FlamingoFM.asi` (`src/`) draws the panel and joins the radio. In memory, while the game runs, it adds one silent station, answers the game when it asks for that station's name, song and logo, and keeps the panel's button presses from the game. It compares the game's code first, and stays out of the radio if anything differs. It changes no file of the game or the launcher, and no save.
 - `flamingo-player.exe` (`src/player.cpp`) runs the official web player, hidden. The scripts in `web/` read what is playing and press the page's own controls. The two halves talk through shared memory, and no network port is opened.
 
-**Build:** `sh tools/build.sh zip` on Linux or WSL with MinGW-w64. **Test:** `node test/youtube.js`, `node test/apple.js`, and `sh test/run.sh`, which runs the plugin against a stand-in game under Wine.
+**Build:** `sh tools/build.sh zip` on Linux or WSL with MinGW-w64. **Test:** `npm ci --prefix test`, then `node` with each of `test/*.js` for the page scripts, and `sh test/run.sh`, which runs the plugin against a stand-in game under Wine. GitHub runs all of them before each build, and also starts the real player against the three real sites, signed out.
 
 ## Licence and credits
 

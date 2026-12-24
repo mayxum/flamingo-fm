@@ -7,7 +7,20 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -qy g++-mingw-w64-x86-64 zip wine wine64 xvfb xauth
+      - name: The page scripts
+        run: |
+          npm ci --prefix test --ignore-scripts --no-audit --no-fund
+          for t in test/*.js; do echo "== $t"; node "$t" || exit 1; done
+      - run: sh tools/build.sh
+      - name: The plugin in a stand-in game
+        run: sh test/run.sh
+  build: # what goes into the download is made here, away from the tests and their packages
+    needs: test
     runs-on: ubuntu-24.04
     permissions:
       contents: write      # makes the release for a version tag
@@ -16,7 +29,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -qy g++-mingw-w64-x86-64 zip
-      - run: for t in test/*.js; do echo "== $t"; node "$t" || exit 1; done
       - run: sh tools/build.sh zip
       - uses: actions/upload-artifact@v4
         with:

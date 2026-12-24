@@ -1,12 +1,14 @@
-// What the in-game plugin and the player process share: one block of memory
-// and two events, named after the game's process id and its start.
+// What the in-game plugin and the player process share: one block of memory and
+// three events (command, state, quit), named after the game's process id and its start.
 #pragma once
 #include <windows.h>
+#include <stddef.h>
+#include <string.h>
 #include <stdint.h>
 #include <wchar.h>
 
 #define FM_MAGIC 0x314D4C46u
-#define FM_VERSION 4u
+#define FM_VERSION 5u
 #define ART_SIZE 160
 #define MAX_ITEMS 500
 
@@ -42,4 +44,46 @@ typedef struct {
 
 static inline void fm_name(wchar_t *out, size_t n, const wchar_t *key, const wchar_t *what) {
     swprintf(out, n, L"Local\\FlamingoFM-%ls-%ls", key, what);
+}
+
+// ---- state: the player writes, the plugin reads ----
+
+// Starts and ends a change. A player that died halfway leaves seq odd; fm_begin starts from there as well.
+static inline void fm_begin(FmShared *s) { InterlockedExchange(&s->seq, (s->seq + 1) | 1); MemoryBarrier(); }
+static inline void fm_end(FmShared *s) { MemoryBarrier(); InterlockedIncrement(&s->seq); }
+
+// A whole copy of the state into `to`, or false if it was being written; `to` is then as it was.
+// spare: where the copy is made first. head_only: without the list and the cover, which are most of it.
+static inline bool fm_read(const FmShared *s, FmState &to, FmState &spare, LONG &seq, bool head_only = false) {
+    const size_t n = head_only ? offsetof(FmState, items) : sizeof(FmState);
+    const LONG a = s->seq;
+    if (a & 1) return false;
+    if (a == seq) return true;
+    MemoryBarrier();
+    memcpy(&spare, &s->state, n);
+    MemoryBarrier();
+    if (s->seq != a) return false;
+    memcpy(&to, &spare, n);
+    seq = a;
+    return true;
+}
+
+// ---- commands: the plugin writes, the player reads ----
+
+static inline bool fm_push(FmShared *s, const FmCommand &c) { // false: no room
+    const LONG at = s->cmd_head;
+    if ((uint32_t)(at - s->cmd_tail) >= 32) return false;
+    s->cmd[(uint32_t)at % 32] = c;
+    MemoryBarrier();
+    InterlockedIncrement(&s->cmd_head);
+    return true;
+}
+static inline bool fm_pull(FmShared *s, FmCommand &c) {
+    const LONG at = s->cmd_tail;
+    if (at == s->cmd_head) return false;
+    MemoryBarrier();
+    c = s->cmd[(uint32_t)at % 32];
+    MemoryBarrier();
+    InterlockedIncrement(&s->cmd_tail);
+    return true;
 }

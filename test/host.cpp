@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string>
+#include <atomic>
 #include "../src/shared.h"
 #include "../src/radio.h" // for its table of code checks
 typedef void (*KH)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL);
@@ -98,7 +99,7 @@ static uint32_t &count_now() { return *(uint32_t *)((char *)manager + 0x840); }
 static uint32_t &on_wheel() { return *(uint32_t *)((char *)manager + 0x964); }
 static station::Row rows[2]; static station::Text model_text, song_text; static int blocks, starts_tls; static bool g_failed;
 static uintptr_t f_text(uint64_t *where, uint32_t key, uintptr_t, uint64_t *block) { if (key == 0x4444) { if (block) *block = 0xB10C, blocks++; *where = 1; return (uintptr_t)&model_text; } return key == 0x7777 ? (uintptr_t)&song_text : 0; }
-static uint32_t f_title(uintptr_t) { return 0x7777; } static uint32_t f_artist(uintptr_t) { return 0x7778; }
+static HANDLE g_hold; static std::atomic<bool> g_in_title{false}; static uint32_t f_title(uintptr_t) { if (g_hold) { g_in_title = true; WaitForSingleObject(g_hold, INFINITE); } return 0x7777; } static uint32_t f_artist(uintptr_t) { return 0x7778; }
 static uint64_t game_picture = 0x0003000000000010; // slot 3
 static uint64_t f_picture(uint64_t key, uint64_t) { return key == 0x5555 ? (uint64_t)&game_picture : 0; }
 static uint64_t f_loaded(uint64_t *what, uint64_t) { return what[1] == 0x5555; }
@@ -237,6 +238,28 @@ int main(int, char **argv) {
     want(row_of(station::OURS).text == station::NO_TEXT && text_of(station::NAME) == "(none)" && text_of(0x4444) == "VCRR" && !picture(0x15BE97C, station::LOGO) && song() == "A game song/(none)", "without it the wheel is the game's own again");
     count_now() = 0; a = load(); ticks(10); game_ready(142); g_index = 255; slow(500); want(made == 1 && mine == (void *)stations_now()[22], "loaded again: it finds its station, and makes no second one"); slow(1200); want(text_of(row_of(station::OURS).text) == "Flamingo FM" && textures == 1 && picture(0x15BE97C, station::LOGO), "with its name and the logo it made before"); g_index = 22; g_phones = 1; slow(900); commands(); g_phones = 0; g_index = 255; sent("", "-"); slow(300); sent("13 0 0 ;", "and it still works");
     (*var<void (*)()>("t_unload"))(); DeleteFiber(fib); FreeLibrary(a); Sleep(300);
+    }
+    if (part == "robust") {
+    puts("-- a player that does not answer"); key(VK_F3); want(opens(), "open"); slow(300); commands();
+    { FILE *f = fopen("FlamingoFM/busy", "w"); fclose(f); } key(VK_RIGHT); slow(200);
+    for (int i = 0; i < 60; i++) key(VK_RIGHT); g_seated = g_car_on = 1; g_index = 22; slow(500); g_index = 255; g_seated = 0; slow(500);
+    DeleteFileW(L"FlamingoFM/busy"); key(VK_ESCAPE); slow(500); { const std::string g = commands(); want(g.size() > 8 && g.substr(g.size() - 8) == "13 0 0 ;" && g.find("12 0 0 ;") == std::string::npos, "sixty presses later, the last pause still arrives, without the resume it replaced"); }
+    g_seated = g_car_on = 1; g_index = 22; slow(500); sent("12 0 0 ;", "and then it goes on as usual");
+
+    puts("-- unloading while the game is inside"); tune_car(true);
+    static uint32_t title; static DWORD pad_error; static HANDLE soon; soon = CreateEventW(0, 1, 0, 0); g_hold = CreateEventW(0, 1, 0, 0);
+    auto ask = [](void *) -> DWORD { uint64_t car[2] = {9, 0}; title = ((uint32_t(*)(void *))(base + 0x4C0BBD0))(car); return 0; };
+    auto pads = [](void *) -> DWORD { OVERLAPPED ov = {}; ov.hEvent = CreateEventW(0, 1, 0, 0); static BYTE b[128]; DWORD n; ReadFile(pipe_in, b, 78, NULL, &ov); SetEvent(soon); SetLastError(0); GetOverlappedResultEx(pipe_in, &ov, &n, 900, FALSE); pad_error = GetLastError(); CancelIoEx(pipe_in, &ov); WaitForSingleObject(ov.hEvent, 1000); return 0; };
+    auto free_it = [](void *) -> DWORD { Sleep(700); SetEvent(g_hold); return 0; };
+    HANDLE t1 = CreateThread(0, 0, ask, 0, 0, 0), t2 = CreateThread(0, 0, pads, 0, 0, 0); WaitForSingleObject(soon, 3000); while (!g_in_title) Sleep(1);
+    CreateThread(0, 0, free_it, 0, 0, 0); ULONGLONG at = GetTickCount64(); (*var<void (*)()>("t_unload"))(); at = GetTickCount64() - at;
+    want(at >= 650 && WaitForSingleObject(t1, 0) == WAIT_OBJECT_0, "it waits for a call under way"); printf("      %d ms\n", (int)at);
+    DeleteFiber(fib); FreeLibrary(a); want(!GetModuleHandleW(L"FlamingoFM.asi"), "then it goes"); WaitForSingleObject(t2, 3000); want(title >= station::TITLES && title < station::TITLES + station::TURNS && pad_error == WAIT_TIMEOUT, "both calls came back right");
+    want(commands() == "quit;", "the player was told to end, and did");
+    count_now() = 0; for (auto &c : radio::checks) memcpy(base + c.at, c.code, c.n); a = load(); ticks(10); game_ready(142); slow(1500);
+    g_in_title = false; ResetEvent(g_hold); t1 = CreateThread(0, 0, ask, 0, 0, 0); while (!g_in_title) Sleep(1);
+    (*var<void (*)()>("t_unload"))(); DeleteFiber(fib); FreeLibrary(a); want(GetModuleHandleW(L"FlamingoFM.asi") != nullptr, "a call that does not end: the code stays in memory");
+    SetEvent(g_hold); want(WaitForSingleObject(t1, 3000) == WAIT_OBJECT_0, "and the call can end later");
     }
     printf("%d wrong\n", bad); return bad != 0;
 }

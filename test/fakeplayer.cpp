@@ -6,15 +6,16 @@ int wmain(int, wchar_t **a) {
     FmShared *s = (FmShared *)MapViewOfFile(OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, n), FILE_MAP_ALL_ACCESS, 0, 0, sizeof *s);
     fm_name(n, 96, a[4], L"command"); HANDLE c = OpenEventW(SYNCHRONIZE, 0, n);
     fm_name(n, 96, a[4], L"state"); HANDLE e = OpenEventW(EVENT_MODIFY_STATE, 0, n);
+    fm_name(n, 96, a[4], L"quit"); HANDLE waits[2] = {OpenEventW(SYNCHRONIZE, 0, n), c};
     static FmState t; t.flags = F_READY | F_SIGNED_IN | F_HAS_TRACK; t.volume = 50; t.dur = 200; t.track_gen = 1; t.list_gen = 5; t.count = 12; wcscpy(t.title, L"Test"); wcscpy(t.artist, L"Band");
     for (int i = 0; i < 12; i++) swprintf(t.items[i].title, 96, L"Item %d", i);
     FILE *f = fopen("commands.txt", "a");
-    auto pub = [&] { t.pos_tick = GetTickCount64(); InterlockedIncrement(&s->seq); s->state = t; InterlockedIncrement(&s->seq); SetEvent(e); };
+    auto pub = [&] { t.pos_tick = GetTickCount64(); fm_begin(s); s->state = t; fm_end(s); SetEvent(e); };
     pub();
     for (;;) {
-        WaitForSingleObject(c, INFINITE);
-        while (s->cmd_tail != s->cmd_head) {
-            FmCommand k = s->cmd[s->cmd_tail % 32]; InterlockedIncrement(&s->cmd_tail);
+        if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0) { fprintf(f, "quit\n"); return 0; }
+        while (GetFileAttributesW(L"busy") != INVALID_FILE_ATTRIBUTES) if (WaitForSingleObject(waits[0], 20) == WAIT_OBJECT_0) { fprintf(f, "quit\n"); return 0; } // busy with something, as far as the plugin can tell
+        for (FmCommand k; fm_pull(s, k);) {
             fprintf(f, "%d %d %u %ls\n", k.type, k.arg, k.gen, k.text); fflush(f);
             static int rows[9];
             auto page = [&](int depth, int row) { t.depth = depth; t.row = row; t.list_gen++; for (int i = 0; i < 500; i++) t.items[i].flags = depth ? IT_MENU : t.view == 1 ? IT_OPENS : 0; swprintf(t.head, 96, L"Page %d", depth); };

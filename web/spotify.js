@@ -8,7 +8,12 @@ const all = (sel, from = document) => [...from.querySelectorAll(sel)];
 const words = e => clean(e?.textContent, 150);
 const main = () => document.querySelector('main') || document;
 const ROW = '[data-testid="tracklist-row"]', CARD = '[data-encore-id="card"][aria-labelledby*="spotify:"]';
-const signedIn = () => !!$('user-widget-link');
+// The page says itself whether somebody is signed in, in the settings it comes with. Its buttons are the second way to tell.
+let anonymous;
+const signedIn = () => {
+  if (anonymous === undefined) { try { anonymous = JSON.parse(atob(document.getElementById('appServerConfig').textContent.trim())).isAnonymous; } catch { } }
+  return typeof anonymous === 'boolean' ? !anonymous : !!$('user-widget-link');
+};
 const seconds = t => { const n = String(t || '').match(/\d+/g); return n ? n.reduce((s, v) => s * 60 + +v, 0) : 0; };
 
 // ---- going to a page, and what is on it ----
@@ -110,8 +115,10 @@ const needAccount = () => { if (!signedIn()) throw Object.assign(new Error('no a
 const start_ = it => alone(async () => {
   needAccount();
   await visit(it.page);
+  if (!wanted) return; // paused while the page opened
   if (it.whole) return $('play-button', $('action-bar-row') || main()).click();
   const e = await find(it);
+  if (!wanted) return;
   (it.card ? $('play-button', e) : e.querySelector('button')).click();
   kept.set('last', it.page);
 });
@@ -169,8 +176,9 @@ const choose = (it, name, inner) => alone(async () => { // opened again, because
 service = {
   name: 'Spotify',
   async ready() {
-    for (let i = 0; i < 300 && !$('login-button') && !signedIn(); i++) await sleep(100);
-    if (!$('login-button') && !signedIn()) throw new Error('the page looks different');
+    const loaded = () => $('login-button') || $('user-widget-link') || main().querySelector(ROW + ',' + CARD);
+    for (let i = 0; i < 300 && !loaded(); i++) await sleep(100);
+    if (!loaded()) throw new Error('the page looks different');
     let was = '', at = 0;
     setInterval(() => { // the sound comes from outside the page's elements, so no event tells
       const s = service.now(), is = [s.playing, s.id, s.dur, s.liked, s.shuffle, s.repeat, service.volume()].join('|'), t = Date.now();

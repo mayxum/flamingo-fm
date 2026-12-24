@@ -1,0 +1,145 @@
+// Runs web/core.js and web/spotify.js in Node against a small copy of how Spotify's page is built.
+//   npm ci --prefix test && node test/spotify.js
+const fs = require('fs'), path = require('path'), { JSDOM } = require('jsdom');
+const FS = '\x1f', RS = '\x1e';
+let bad = 0;
+const want = (ok, what) => { console.log(ok ? 'ok   ' : 'FAIL ', what); bad += !ok; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const code = '(() => {' + ['core', 'spotify'].map(f => fs.readFileSync(path.join(__dirname, '../web', f + '.js'), 'utf8')).join('\n') + '})();';
+
+// A page: signed in or not, with songs and cards per address. slow: how long an address takes.
+async function open({ signed, config = true, slow = 150, store = {} }) {
+  const row = (n, i) => `<div role="row" aria-rowindex="${i + 2}"><div data-testid="tracklist-row"><button aria-label="Play">p</button><a href="/track/${n}">Song ${n}</a><a href="/artist/x">Artist</a><button data-testid="more-button">m</button><div>3:21</div></div></div>`;
+  const card = (kind, id) => `<div data-encore-id="card" aria-labelledby="card-title-spotify:${kind}:${id}-0"><p id="card-title-spotify:${kind}:${id}-0">The ${kind} ${id}</p><div id="card-subtitle-spotify:${kind}:${id}-0"><span>E</span><span>Someone</span></div><button data-testid="play-button">p</button></div>`;
+  const pages = {
+    '/': () => card('playlist', 'p1') + card('album', 'a1'),
+    '/playlist/p1': () => '<h1 data-testid="entityTitle">My list</h1><div data-testid="action-bar-row"><button data-testid="play-button" id="whole">p</button></div>' + ['a', 'b', 'c'].map(row).join(''),
+    '/collection/tracks': () => '<h1 data-testid="entityTitle">Liked songs</h1>' + row('z', 0),
+    '/queue': () => ['q1', 'q2'].map(row).join(''),
+    '/search/first': () => row('one', 0), '/search/second': () => row('two', 0), '/search/nothing': () => '<p>No results</p>',
+  };
+  const settings = Buffer.from(JSON.stringify({ isAnonymous: !signed })).toString('base64');
+  const dom = new JSDOM(`<!DOCTYPE html><body>${config ? `<script id="appServerConfig" type="text/plain">${settings}</script>` : ''}
+    <header>${signed ? (config ? '' : '<button data-testid="user-widget-link">Me</button>') : '<button data-testid="login-button">Log in</button>'}</header>
+    <nav>${signed ? '<p id="listrow-title-spotify:playlist:p1">My list</p><p id="listrow-subtitle-spotify:playlist:p1">Playlist</p>' : ''}</nav>
+    <main></main>
+    <div id="bar"></div>
+    <div data-testid="volume-bar"><input type="range" min="0" max="1" step="0.1" value="0.5"></div>
+    <button data-testid="control-button-shuffle" aria-checked="false"></button><button data-testid="control-button-repeat" aria-checked="false"></button>
+    <button data-testid="control-button-skip-forward"></button><button data-testid="control-button-skip-back"></button><button data-testid="control-button-playpause"></button>
+    <div data-testid="playback-position">0:10</div><div data-testid="playback-duration">3:20</div>
+    <div data-testid="playback-progressbar"><input type="range" min="0" max="200000" value="10000"></div></body>`, { url: 'https://open.spotify.com/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window, d = w.document, out = [], clicks = [], media = { playbackState: 'none', metadata: null };
+  let hear, turn = 0;
+  Object.defineProperty(w.navigator, 'mediaSession', { value: media });
+  w.Element.prototype.scrollIntoView = () => { };
+  w.OffscreenCanvas = class { }; w.fetch = async () => { throw new Error('no pictures here'); };
+  w.chrome = { webview: { postMessage: m => out.push(m.split(FS)), addEventListener: (_, f) => hear = f } };
+  for (const k in store) w.localStorage.setItem('flamingo-' + k, store[k]);
+  const render = () => { if (w.closed || !w.location) return; d.querySelector('main').innerHTML = (pages[w.location.pathname] || (() => ''))(); };
+  w.addEventListener('popstate', () => { const mine = ++turn; setTimeout(() => { if (mine === turn) render(); }, slow); }); // what was there stays until the new page has come
+  d.addEventListener('click', e => {
+    const b = e.target.closest('button'), r = b?.closest('[data-testid="tracklist-row"]'), name = r?.querySelector('a').textContent;
+    clicks.push(name ? (b.dataset.testid || 'play') + ' ' + name : b?.id || b?.dataset.testid || e.target.textContent);
+    if (name && !b.dataset.testid) {
+      media.playbackState = 'playing';
+      d.getElementById('bar').innerHTML = `<div data-testid="now-playing-widget"><a data-testid="context-item-link">${name}</a><a href="/artist/x">Artist</a><button aria-checked="false">like</button></div>`;
+    }
+    if (b?.dataset.testid === 'more-button') setTimeout(() => d.body.insertAdjacentHTML('beforeend', '<div id="menu">' + ['Add to queue', 'Go to artist', 'Share', 'Report'].map(t => `<button role="menuitem">${t}</button>`).join('') + '</div>'), 50);
+    if (b?.dataset.testid === 'control-button-playpause') media.playbackState = media.playbackState === 'playing' ? 'paused' : 'playing';
+  });
+  d.addEventListener('keydown', e => { if (e.key === 'Escape') d.getElementById('menu')?.remove(); });
+  setTimeout(render, 50);
+  w.eval(code);
+  const tell = async (ms, ...m) => { out.length = 0; hear({ data: m.join(FS) }); await wait(ms); };
+  const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l && { busy: l[3], depth: l[4], head: l[6], note: l[7], items: l.slice(8).map(i => i.split(RS)) }; };
+  return { w, d, out, clicks, media, tell, page, names: () => page()?.items.map(i => i[0]).join(), said: () => out.filter(m => m[0] === 'told').map(m => m[1]).join(), state: () => out.filter(m => m[0] === 'state').at(-1), close: () => w.close() };
+}
+
+const parts = {
+  async out() {
+    const p = await open({ signed: false });
+    await wait(500);
+    want(p.out.some(m => m[0] === 'ready' && m[1] === '0'), 'signed out: ready, and says so');
+    await p.tell(700, 'view', 0);
+    want(p.names() === 'The playlist p1,The album a1' && p.page().items[0][1] === 'Someone' && p.page().items[0][2] === '2', 'home can be looked at');
+    await p.tell(700, 'view', 1);
+    want(p.page().note === 'Sign in to see your library', 'the library asks for an account');
+    await p.tell(900, 'search', '', 'first');
+    want(p.page().items[0][0] === 'Song one' && p.names().endsWith('Songs,Albums,Artists,Playlists'), 'search');
+    p.clicks.length = 0;
+    await p.tell(700, 'play', 0);
+    want(p.said() === 'Sign in to play. A free account works' && !p.clicks.length, 'playing asks for an account and presses nothing');
+    p.close();
+  },
+  async stale() {
+    const p = await open({ signed: false, slow: 700 });
+    await wait(500);
+    await p.tell(1600, 'search', '', 'first');
+    await p.tell(1600, 'search', '', 'second');
+    want(!p.out.some(m => m[0] === 'list' && m.join().includes('Song one')) && p.page().items[0][0] === 'Song two', 'a second search never shows the first one\'s songs');
+    await p.tell(400, 'view', 0);
+    want(!p.out.some(m => m[0] === 'list' && m.join().includes('Song two')), 'nor does Home');
+    p.close();
+  },
+  async signed() {
+    const p = await open({ signed: true, store: { volume: '30' } });
+    await wait(500);
+    want(p.out.some(m => m[0] === 'ready' && m[1] === '1'), 'signed in: known from the page\'s own settings, without its account button');
+    const bar = p.d.querySelector('[data-testid="volume-bar"] input');
+    want(Math.abs(bar.value - 0.3) < 0.001, 'last time\'s volume is back');
+    await p.tell(700, 'view', 1);
+    want(p.names() === 'Liked songs,My list', 'library');
+    await p.tell(1800, 'play', 1);
+    want(p.page().head === 'My list' && p.page().depth === '1' && p.names() === 'Play all,Song a,Song b,Song c' && p.page().items[1][1] === 'Artist \u2022 3:21', 'a playlist opens');
+    p.clicks.length = 0;
+    await p.tell(1500, 'play', 2);
+    for (let i = 0; i < 40 && p.page()?.items[2]?.[2] !== '5'; i++) await wait(100);
+    want(p.clicks.join() === 'play Song b' && p.state()?.[1] === '1' && p.state()[9] === 'Song b' && p.state()[7] === '1', 'its second song plays');
+    want(p.page()?.items[2][2] === '5', 'and is marked');
+    await p.tell(400, 'pause');
+    want(p.media.playbackState === 'paused', 'pause');
+    await p.tell(400, 'pause');
+    want(p.media.playbackState === 'paused', 'pause again does not start it');
+    await p.tell(400, 'resume');
+    want(p.media.playbackState === 'playing', 'resume');
+    p.clicks.length = 0;
+    await p.tell(200, 'next'); await p.tell(200, 'prev'); await p.tell(200, 'shuffle'); await p.tell(200, 'repeat');
+    want(p.clicks.join() === 'control-button-skip-forward,control-button-skip-back,control-button-shuffle,control-button-repeat', 'next, back, shuffle, repeat');
+    await p.tell(300, 'volume', 60); await p.tell(300, 'duck', 1);
+    want(Math.abs(bar.value - 0.24) < 0.001 && p.w.localStorage.getItem('flamingo-volume') === '60', 'quieter for speech');
+    await p.tell(300, 'duck', 0);
+    want(Math.abs(bar.value - 0.6) < 0.001, 'and back');
+    p.clicks.length = 0;
+    await p.tell(300, 'like');
+    want(p.clicks.join() === 'like' && p.said() === 'Added to your liked songs', 'like');
+    await p.tell(1500, 'menu', 1);
+    want(p.names() === 'Add to queue,Go to artist' && p.page().depth === '2', 'a song\'s menu, without what makes no sense here');
+    p.clicks.length = 0;
+    await p.tell(1500, 'play', 0);
+    want(p.clicks.at(-1) === 'Add to queue' && p.said() === 'Done' && p.page().depth === '1', 'added to the queue, and back at the list');
+    await p.tell(1200, 'view', 2);
+    want(p.names() === 'Song q1,Song q2', 'queue');
+    p.close();
+  },
+  async pause() {
+    const p = await open({ signed: true, slow: 900 });
+    await wait(500);
+    await p.tell(700, 'view', 1);
+    await p.tell(2200, 'play', 1); // the playlist
+    await p.tell(1600, 'view', 0); // the page goes elsewhere, the list of the playlist is kept in its tab
+    await p.tell(300, 'view', 1);
+    p.clicks.length = 0;
+    await p.tell(200, 'play', 2);
+    await p.tell(2500, 'pause');
+    want(!p.clicks.length && p.media.playbackState !== 'playing', 'a pause while the song\'s page still opens is not lost');
+    p.close();
+  },
+  async old() {
+    const p = await open({ signed: true, config: false });
+    await wait(500);
+    want(p.out.some(m => m[0] === 'ready' && m[1] === '1'), 'without those settings the account button tells');
+    p.close();
+  },
+};
+Promise.all(Object.values(parts).map(f => f())).catch(e => { console.log('FAIL ', e); bad++; }).then(() => { console.log(bad + ' wrong'); process.exit(bad ? 1 : 0); });

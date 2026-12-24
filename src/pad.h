@@ -10,6 +10,7 @@
 #include <string.h>
 #include <atomic>
 #include <mutex>
+#include "quiet.h"
 
 enum : uint32_t {
     B_UP = 1, B_RIGHT = 2, B_DOWN = 4, B_LEFT = 8,
@@ -34,7 +35,6 @@ static ReadFn real_read;
 static ResultFn real_result;
 static ResultExFn real_result_ex;
 static void **slot_read, **slot_result, **slot_result_ex;
-static std::atomic<int> inside{0};
 
 enum Kind { UNKNOWN, OTHER, DS4, DUALSENSE };
 struct Read { HANDLE file; Kind kind; uint8_t *data; DWORD size; OVERLAPPED *ov; uint32_t seen, taken; };
@@ -124,7 +124,7 @@ static void finished(HANDLE file, OVERLAPPED *ov, DWORD *got, BOOL ok) {
     SetLastError(error);
 }
 static BOOL WINAPI my_read(HANDLE file, void *data, DWORD size, DWORD *got, OVERLAPPED *ov) {
-    inside++;
+    const quiet::Inside counted;
     if (ov && data && size >= 10 && size <= 1024) {
         std::lock_guard<std::mutex> l(lock);
         Read *r = nullptr;
@@ -138,22 +138,19 @@ static BOOL WINAPI my_read(HANDLE file, void *data, DWORD size, DWORD *got, OVER
     }
     BOOL ok = real_read(file, data, size, got, ov);
     if (!ok && ov && GetLastError() != ERROR_IO_PENDING) finished(file, ov, nullptr, FALSE);
-    inside--;
     return ok;
 }
 
 static BOOL WINAPI my_result(HANDLE file, OVERLAPPED *ov, DWORD *got, BOOL wait) {
-    inside++;
+    const quiet::Inside counted;
     BOOL ok = real_result(file, ov, got, wait);
     finished(file, ov, got, ok);
-    inside--;
     return ok;
 }
 static BOOL WINAPI my_result_ex(HANDLE file, OVERLAPPED *ov, DWORD *got, DWORD ms, BOOL alertable) {
-    inside++;
+    const quiet::Inside counted;
     BOOL ok = real_result_ex(file, ov, got, ms, alertable);
     finished(file, ov, got, ok);
-    inside--;
     return ok;
 }
 
@@ -194,15 +191,12 @@ static bool start() {
     return swap(slot_read, (void *)real_read, (void *)my_read);
 }
 
-static void stop() {
+// False: somebody still holds our address, so this module's memory must never go.
+static bool stop() {
     bool back = true;
     if (slot_read && real_read) back &= swap(slot_read, (void *)my_read, (void *)real_read);
     if (slot_result && real_result) back &= swap(slot_result, (void *)my_result, (void *)real_result);
     if (slot_result_ex && real_result_ex) back &= swap(slot_result_ex, (void *)my_result_ex, (void *)real_result_ex);
-    // VODKA's pad thread may be waiting inside, for half a second at most.
-    for (int i = 0; i < 100 && inside; i++) Sleep(10);
-    if (back && !inside) { Sleep(20); return; }
-    HMODULE stay; // someone still holds our address: never let this module's memory go
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)(void *)my_read, &stay);
+    return back;
 }
 }

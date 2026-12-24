@@ -11,6 +11,7 @@
 #include "ui.h"
 #include "pad.h"
 #include "radio.h"
+#include "waiting.h"
 #include <stdio.h>
 #include <atomic>
 #include <mutex>
@@ -47,37 +48,50 @@ static HANDLE g_wake, g_thread;
 
 static wchar_t g_key[48];
 static FmShared *g_shared;
-static HANDLE g_map, g_command_event, g_state_event, g_player;
+static HANDLE g_map, g_command_event, g_state_event, g_quit_event, g_player;
 static FmState g_seen; // script thread's copy, for list sizes and volume
 static LONG g_seen_seq = -1;
 
 static void say(const char *s) { if (hook.logLine) hook.logLine((std::string("FlamingoFM: ") + s).c_str()); }
 
-// A whole copy of the player's state, or false if it is being written right now.
-// head_only: without the list and the cover, which are most of it.
-static bool read_state(FmState &to, LONG &seq, bool head_only = false) {
-    LONG a = g_shared->seq;
-    if (a & 1) return false;
-    if (a == seq) return true;
-    MemoryBarrier();
-    memcpy(&to, &g_shared->state, head_only ? offsetof(FmState, items) : sizeof to);
-    MemoryBarrier();
-    if (g_shared->seq != a) { seq = -1; return false; }
-    seq = a;
-    return true;
+// The script thread's view of the player. A read that comes at a bad moment leaves g_seen as it was.
+static bool see(FmState &to, LONG &seq, bool head_only = false) {
+    static FmState spare;
+    return fm_read(g_shared, to, spare, seq, head_only);
 }
 
+// What a command replaces if both still wait: pause and resume each other, a volume the one before.
+static int kind_of(int type) {
+    switch (type) {
+        case CMD_PAUSE: case CMD_RESUME: return CMD_PAUSE;
+        case CMD_VIEW: case CMD_SEARCH: return CMD_VIEW;
+        case CMD_VOLUME: case CMD_DUCK: case CMD_SERVICE: case CMD_SHOW_WINDOW: return type;
+    }
+    return Waiting<FmCommand>::PRESS;
+}
+static std::mutex g_command_lock;
+static Waiting<FmCommand> g_unsent; // under g_command_lock: there was no room for these
+static std::atomic<bool> g_some_unsent{false};
+
+static void send_unsent() { // under g_command_lock
+    while (!g_unsent.empty() && fm_push(g_shared, g_unsent.first())) g_unsent.pop();
+    g_some_unsent = !g_unsent.empty();
+}
 static void command(int type, int arg = 0, const wchar_t *text = L"", uint32_t gen = 0) {
-    static std::mutex one;
-    std::lock_guard<std::mutex> l(one);
-    if (g_shared->cmd_head - g_shared->cmd_tail >= 32) return;
-    FmCommand &c = g_shared->cmd[(uint32_t)g_shared->cmd_head % 32];
+    FmCommand c = {};
     c.type = type;
     c.arg = arg;
     c.gen = gen;
     wcsncpy(c.text, text, 127);
-    c.text[127] = 0;
-    InterlockedIncrement(&g_shared->cmd_head);
+    std::lock_guard<std::mutex> l(g_command_lock);
+    g_unsent.add(c, kind_of(type)); // behind those that wait already, so that the order stays
+    send_unsent();
+    SetEvent(g_command_event);
+}
+static void retry_commands() {
+    if (!g_some_unsent) return;
+    std::lock_guard<std::mutex> l(g_command_lock);
+    send_unsent();
     SetEvent(g_command_event);
 }
 
@@ -269,7 +283,7 @@ static void pad_press(uint32_t b, uint32_t held, int hints) {
         else if (b == B_SQUARE) command(CMD_PREV);
         else if (b == B_CIRCLE) command(CMD_NEXT);
         else if (b == B_UP || b == B_DOWN) {
-            read_state(g_seen, g_seen_seq);
+            see(g_seen, g_seen_seq);
             louder(b == B_UP ? 1 : -1);
             g_repeat = b == B_UP ? A_UP : A_DOWN; g_repeat_button = b; g_repeat_key = 0; g_repeats = 0; g_repeat_at = GetTickCount64() + 400;
         }
@@ -410,7 +424,7 @@ static void song_names() {
     static LONG seq = -1;
     static uint32_t gen;
     static bool had;
-    if (seq == g_shared->seq || !read_state(s, seq, true)) return;
+    if (seq == g_shared->seq || !see(s, seq, true)) return;
     const bool has = (s.flags & F_HAS_TRACK) && s.title[0];
     if (has == had && (!has || s.track_gen == gen)) return;
     had = has;
@@ -430,6 +444,7 @@ static void script() {
     for (;;) {
         const ULONGLONG now = GetTickCount64();
         pad::script_tick = now;
+        retry_commands();
         if (uint32_t fresh = pad::pressed.exchange(0)) {
             static bool first = true;
             if (first) { first = false; say("PlayStation controller seen"); }
@@ -446,7 +461,7 @@ static void script() {
         pad::with_r1 = !g_pad_open ? 0 : !g_open && g_listening ? B_DOWN | B_LEFT | B_RIGHT : B_DOWN;
 
         if (g_open) {
-            if (g_seen_seq != g_shared->seq && read_state(g_seen, g_seen_seq)) { std::lock_guard<std::mutex> l(g_lock); new_list(); SetEvent(g_wake); }
+            if (g_seen_seq != g_shared->seq && see(g_seen, g_seen_seq)) { std::lock_guard<std::mutex> l(g_lock); new_list(); SetEvent(g_wake); }
             if (g_ui.focus == ON_BOX || g_ui.focus == ON_KEYS) hook.blockGameInput(BLOCK_KEYBOARD);
             for (int k : panel_keys) hook.blockGameKey(k);
             hook.blockGameKey(g_open_key);
@@ -497,9 +512,9 @@ static void start_player() {
         g_ui.service = g_ui.choice = service;
     }
     if (g_player) { CloseHandle(g_player); g_player = nullptr; }
-    InterlockedIncrement(&g_shared->seq);
+    fm_begin(g_shared); // nobody else writes now: the player before this one has ended
     memset(&g_shared->state, 0, sizeof g_shared->state);
-    InterlockedIncrement(&g_shared->seq);
+    fm_end(g_shared);
     std::wstring dir = g_mods + L"\\FlamingoFM", exe = dir + L"\\flamingo-player.exe";
     std::wstring line = L"\"" + exe + L"\" --game " + std::to_wstring(GetCurrentProcessId()) + L" --key " + g_key + L" --service " + std::to_wstring(service);
     STARTUPINFOW si = {};
@@ -533,7 +548,7 @@ static DWORD WINAPI window_thread(void *) {
     wc.lpszClassName = cls;
     RegisterClassW(&wc);
     HWND window = nullptr;
-    FmState *s = new FmState();
+    FmState *s = new FmState(), *spare = new FmState();
     {
         Painter paint;
         LONG seq = -1;
@@ -562,7 +577,7 @@ static DWORD WINAPI window_thread(void *) {
                 seq = -1;
                 carded = 0;
             }
-            for (int i = 0; i < 50 && !read_state(*s, seq); i++) Sleep(1);
+            for (int i = 0; i < 50 && !fm_read(g_shared, *s, *spare, seq); i++) Sleep(1);
             Ui u;
             bool open;
             { std::lock_guard<std::mutex> l(g_lock); u = g_ui; open = g_open; }
@@ -623,22 +638,32 @@ static DWORD WINAPI window_thread(void *) {
     if (window) DestroyWindow(window);
     UnregisterClassW(cls, g_self);
     delete s;
+    delete spare;
     return 0;
 }
 
 // ---- start and stop ----
 
 static void stop() { // ViceHook calls this before it unloads the plugin
+    // First every way in: keys, controller, radio.
     hook.keyboardHandlerUnregister(on_key);
-    if (g_pad_open) pad::stop();
+    const bool closed = !g_pad_open || pad::stop();
     station::stop();
     g_stop = true;
     SetEvent(g_wake);
-    if (g_thread) { WaitForSingleObject(g_thread, 3000); CloseHandle(g_thread); }
-    if (g_shared) command(CMD_QUIT);
-    if (g_player) CloseHandle(g_player);
+    // An event of its own, so that it gets through whatever else is waiting.
+    if (g_quit_event) SetEvent(g_quit_event);
+    // A thread that has not ended still uses all of the below, so then all of it stays.
+    if (g_thread && WaitForSingleObject(g_thread, 5000) != WAIT_OBJECT_0) { quiet::stay(); say("the window's thread did not end, so the plugin stays in memory"); return; }
+    if (g_thread) CloseHandle(g_thread);
+    if (g_player) {
+        if (WaitForSingleObject(g_player, 3000) != WAIT_OBJECT_0) { say("the player did not end by itself"); TerminateProcess(g_player, 1); }
+        CloseHandle(g_player);
+    }
+    if (!closed) quiet::stay();
+    else if (!quiet::leave()) say("the game is still using the plugin, so it stays in memory");
     if (g_shared) UnmapViewOfFile(g_shared);
-    for (HANDLE h : {g_map, g_command_event, g_state_event, g_wake}) if (h) CloseHandle(h);
+    for (HANDLE h : {g_map, g_command_event, g_state_event, g_quit_event, g_wake}) if (h) CloseHandle(h);
 }
 
 static int key_from(const wchar_t *s) {
@@ -687,8 +712,10 @@ static bool set_up() {
     g_command_event = CreateEventW(nullptr, FALSE, FALSE, name);
     fm_name(name, 96, g_key, L"state");
     g_state_event = CreateEventW(nullptr, FALSE, FALSE, name);
+    fm_name(name, 96, g_key, L"quit");
+    g_quit_event = CreateEventW(nullptr, TRUE, FALSE, name);
     g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_shared || !g_command_event || !g_state_event || !g_wake) return false;
+    if (!g_shared || !g_quit_event || !g_command_event || !g_state_event || !g_wake) return false;
     g_shared->magic = FM_MAGIC;
     g_shared->version = FM_VERSION;
     g_want_player = g_start_early;

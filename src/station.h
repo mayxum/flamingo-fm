@@ -11,6 +11,7 @@
 // to go next. So when this plugin is unloaded the page points back at the game's
 // own code, and a new copy of the plugin can point it at itself.
 #pragma once
+#include "quiet.h"
 #include <windows.h>
 #include <math.h>
 #include <stdint.h>
@@ -151,11 +152,11 @@ static bool hook(int i, uint32_t offset, const char *starts, size_t n, bool all,
     return kept->hooked[i] = replace5(site, now, jump);
 }
 
-// The plugin goes away: the game's own code again, and time for calls under way to leave ours.
+// The plugin goes away: from here on every call goes to the game's own code. quiet.h waits for those under way.
+// find_row, find_picture and is_loaded end in a jump to the game, not a call, so they don't have to be counted.
 static void stop() {
     if (!kept || !kept->code) return;
     for (int i = 0; i < HOOKS; i++) if (kept->hooked[i]) InterlockedExchangePointer(&target(i), original(i));
-    Sleep(120);
 }
 
 // ---- name and song: the game's own text ----
@@ -172,10 +173,12 @@ static bool tuned(uintptr_t who) {
     return at<uintptr_t>(emitter ? emitter + 0x1C0 : r + 0xF60) == kept->station;
 }
 static uint32_t title_key(uintptr_t who) {
+    const quiet::Inside counted;
     const uint32_t k = call_original<uint32_t (*)(uintptr_t)>(TITLE)(who);
     return !tuned(who) ? k : kept->has_song ? TITLES + kept->turn : 0;
 }
 static uint32_t artist_key(uintptr_t who) {
+    const quiet::Inside counted;
     const uint32_t k = call_original<uint32_t (*)(uintptr_t)>(ARTIST)(who);
     return !tuned(who) ? k : kept->has_song ? ARTISTS + kept->turn : 0;
 }
@@ -185,7 +188,8 @@ static uintptr_t find_text(uint64_t *where, uint32_t key, uintptr_t flag, uint64
     const Find game = call_original<Find>(TEXT);
     if (key - TITLES < TURNS) return (uintptr_t)&kept->title[key - TITLES];
     if (key - ARTISTS < TURNS) return (uintptr_t)&kept->artist[key - ARTISTS];
-    if (key != NAME) return game(where, key, flag, block);
+    if (key != NAME) return game(where, key, flag, block); // a jump as well
+    const quiet::Inside counted;
     // The wheel shows a name only while the text block it came from is loaded, and ours is in none.
     // So it gets the block of a name the game does have.
     if (block && kept->model_name && !game(where, kept->model_name, flag, block)) {

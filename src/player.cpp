@@ -14,10 +14,13 @@
 #include <stdio.h>
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 #include "WebView2.h"
 #include "shared.h"
+#include "sites.h"
+#include "waiting.h"
 
 // The SDK header gives these ids in a form only Microsoft's compiler reads.
 __CRT_UUID_DECL(ICoreWebView2_8, 0xE9632730, 0x6E1E, 0x43AB, 0xB7, 0xB8, 0x7B, 0x2C, 0x9E, 0x62, 0xE0, 0x94)
@@ -35,17 +38,14 @@ __CRT_UUID_DECL(ICoreWebView2_13, 0xf75f09a8, 0x667e, 0x4983, 0x88, 0xd6, 0xc8, 
 __CRT_UUID_DECL(ICoreWebView2Profile2, 0xfa740d4b, 0x5eae, 0x4344, 0xa8, 0xad, 0x74, 0xbe, 0x31, 0x92, 0x53, 0x97)
 __CRT_UUID_DECL(ICoreWebView2ClearBrowsingDataCompletedHandler, 0xe9710a06, 0x1d1d, 0x49b2, 0x82, 0x34, 0x22, 0x6f, 0x35, 0x84, 0x6a, 0xe5)
 __CRT_UUID_DECL(ICoreWebView2SourceChangedEventHandler, 0x3c067f9f, 0x5388, 0x4772, 0x8b, 0x48, 0x79, 0xf7, 0xef, 0x1a, 0xb3, 0x7c)
+__CRT_UUID_DECL(ICoreWebView2WindowCloseRequestedEventHandler, 0x5c19e9e0, 0x092f, 0x486b, 0xaf, 0xfa, 0xca, 0x82, 0x31, 0x91, 0x30, 0x39)
+__CRT_UUID_DECL(ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler, 0xb99369f3, 0x9b11, 0x47b5, 0xbc, 0x6f, 0x8e, 0x78, 0x95, 0xfc, 0xea, 0x17)
 __CRT_UUID_DECL(ICoreWebView2Settings4, 0xcb56846c, 0x4168, 0x4d53, 0xb0, 0x4f, 0x03, 0xb6, 0xd6, 0x79, 0x6f, 0xf2)
 
-// hosts: where the window may go. "accounts.google." is any country's Google sign-in.
-struct Service { const wchar_t *id, *name, *home, *sign_in; std::vector<std::wstring> hosts; };
-static const Service SERVICE[SERVICES] = {
-    {L"youtube", L"YouTube Music", L"https://music.youtube.com/", L"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F",
-        {L".youtube.com", L".google.com", L"accounts.google."}},
-    {L"spotify", L"Spotify", L"https://open.spotify.com/", L"https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
-        {L".spotify.com", L"accounts.google.", L"accounts.youtube.com", L"appleid.apple.com", L".facebook.com"}}, // Spotify's own other ways to sign in. Google's goes past accounts.youtube.com
-    {L"apple", L"Apple Music", L"https://music.apple.com/", nullptr, {L".apple.com"}}, // signs in on its own page
-};
+using sites::Service;
+using sites::SERVICE;
+using sites::host_of;
+static_assert(sizeof SERVICE / sizeof *SERVICE == SERVICES, "one for each service");
 static int g_service = SV_YOUTUBE;
 static const Service &svc() { return SERVICE[g_service]; }
 static const wchar_t FS = 0x1f, RS = 0x1e;
@@ -56,6 +56,7 @@ static HANDLE g_state_event;
 static HWND g_window;
 static ICoreWebView2Controller *g_controller;
 static ICoreWebView2 *g_view;
+static ICoreWebView2Environment *g_environment;
 static std::wstring g_folder, g_data;
 static bool g_making; // WebView2 is being started
 static int g_made_for;
@@ -69,7 +70,7 @@ static bool g_ready, g_signing_in, g_selftest, g_never_visible;
 static bool g_sounded;
 static FmState g_state; // the working copy; publish() copies it out
 static std::wstring g_track;
-static std::vector<std::wstring> g_waiting; // commands from before the page was ready
+static Waiting<std::wstring> g_waiting; // commands from before the page was ready
 static FILE *g_log;
 
 static void say(const char *fmt, ...) {
@@ -87,11 +88,9 @@ static void say(const char *fmt, ...) {
 
 static void publish() {
     if (!g_shared) return;
-    InterlockedIncrement(&g_shared->seq);
-    MemoryBarrier();
+    fm_begin(g_shared);
     memcpy(&g_shared->state, &g_state, sizeof g_state);
-    MemoryBarrier();
-    InterlockedIncrement(&g_shared->seq);
+    fm_end(g_shared);
     SetEvent(g_state_event);
 }
 
@@ -118,6 +117,8 @@ static void set_flag(uint32_t f, bool on) { if (on) g_state.flags |= f; else g_s
 static void go(const wchar_t *where) { if (g_view) g_view->Navigate(where); }
 static void layout();
 static void open_service();
+static void close_popups();
+static bool at_music() { LPWSTR uri = nullptr; if (g_view) g_view->get_Source(&uri); const bool is = sites::is_music(svc(), uri); CoTaskMemFree(uri); return is; }
 
 // A page that counts as hidden runs slowly: its timers wait and Windows gives it the last turn. So it counts as
 // visible for a while after each request for a list. Spotify's fills its lists only then, so for longer.
@@ -137,12 +138,26 @@ static void show_window(bool on) {
     SetWindowTextW(g_window, (std::wstring(L"Flamingo FM: ") + svc().name).c_str());
     ShowWindow(g_window, on ? SW_SHOWNORMAL : SW_HIDE);
     if (on) SetForegroundWindow(g_window);
+    else {
+        close_popups();
+        // Closed on a sign-in page: back to the music, or nothing would load any more. If the sign-in was done, this finds it.
+        if (g_view && !at_music()) { say("back to the music page"); set_flag(F_BUSY, true); go(svc().home); }
+    }
     publish();
 }
 
+enum { SOUND = 1, LIST, VOLUME, DUCK };
+static int kind_of(const std::wstring &message) { // what replaces what, while both wait for the page
+    const std::wstring name = message.substr(0, message.find(FS));
+    if (name == L"pause" || name == L"resume") return SOUND;
+    if (name == L"view" || name == L"search") return LIST;
+    if (name == L"volume") return VOLUME;
+    if (name == L"duck") return DUCK;
+    return Waiting<std::wstring>::PRESS;
+}
 static void to_page(const std::wstring &message) {
-    if (!g_ready) { if (g_waiting.size() < 16) g_waiting.push_back(message); return; }
-    if (g_view) g_view->PostWebMessageAsString(message.c_str());
+    if (!g_ready || !g_view) { g_waiting.add(message, kind_of(message)); return; }
+    g_view->PostWebMessageAsString(message.c_str());
 }
 
 static void sign_in() {
@@ -151,13 +166,16 @@ static void sign_in() {
 }
 
 // Everything the browser part keeps for this service: the sign-in, settings, stored pages.
-static HRESULT on_erased(HRESULT hr) {
+static void by_hand() { MessageBoxW(g_window, (L"Not everything could be erased, so you may still be signed in.\n\nTo erase it yourself, close the game and this window, then delete this folder:\n" + g_data + L"\\" + svc().id).c_str(), L"Flamingo FM", MB_ICONWARNING); }
+static void on_erased(HRESULT hr) {
     say("erased: 0x%08lX", (unsigned long)hr);
+    // Either way the page starts again, and says itself whether it is signed in.
     g_ready = false;
-    set_flag(F_SIGNED_IN | F_READY, false);
+    set_flag(F_READY, false);
+    if (SUCCEEDED(hr)) set_flag(F_SIGNED_IN, false);
     publish();
     go(svc().home);
-    return S_OK;
+    if (FAILED(hr)) by_hand();
 }
 
 static void change_service(int to) {
@@ -174,6 +192,7 @@ static void change_service(int to) {
     g_state.service = to;
     g_state.flags = F_BUSY;
     publish();
+    close_popups();
     if (g_controller) { g_controller->Close(); g_controller->Release(); g_controller = nullptr; }
     if (g_view) { g_view->Release(); g_view = nullptr; }
     say("service: %ls", svc().name);
@@ -182,10 +201,8 @@ static void change_service(int to) {
 
 static void take_commands() {
     if (!g_shared) return;
-    while (g_shared->cmd_tail != g_shared->cmd_head) {
-        FmCommand c = g_shared->cmd[(uint32_t)g_shared->cmd_tail % 32];
+    for (FmCommand c; fm_pull(g_shared, c);) {
         c.text[127] = 0;
-        InterlockedIncrement(&g_shared->cmd_tail);
         std::wstring arg = std::to_wstring(c.arg);
         if (c.type == CMD_VIEW || c.type == CMD_SEARCH || c.type == CMD_PLAY || c.type == CMD_MENU || c.type == CMD_RESUME) read_page();
         switch (c.type) {
@@ -301,10 +318,8 @@ static void from_page(const std::wstring &m) {
         bool was = (g_state.flags & F_SIGNED_IN) != 0;
         set_flag(F_SIGNED_IN, in);
         say("page ready, signed in: %s", in ? "yes" : "no");
-        std::vector<std::wstring> w;
-        w.swap(g_waiting);
-        if (w.empty() && !g_selftest) w.push_back(std::wstring(L"view") + FS + std::to_wstring(g_state.view)); // fill the open tab
-        for (auto &s : w) to_page(s);
+        if (!g_selftest && !g_waiting.has(LIST)) to_page(std::wstring(L"view") + FS + std::to_wstring(g_state.view)); // fill the open tab
+        for (; !g_waiting.empty(); g_waiting.pop()) to_page(g_waiting.first());
         if (in && !was && g_signing_in && g_game) { // signed in: back to the game
             show_window(false);
             to_page(std::wstring(L"view") + FS + L"1");
@@ -323,8 +338,8 @@ static void from_page(const std::wstring &m) {
 
 template <class I, class... A> struct Handler final : I {
     std::atomic<ULONG> refs{1};
-    HRESULT (*run)(A...);
-    explicit Handler(HRESULT (*f)(A...)) : run(f) {}
+    std::function<HRESULT(A...)> run;
+    explicit Handler(std::function<HRESULT(A...)> f) : run(std::move(f)) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         if (IsEqualIID(id, IID_IUnknown) || IsEqualIID(id, __uuidof(I))) { *out = this; AddRef(); return S_OK; }
         *out = nullptr;
@@ -335,62 +350,33 @@ template <class I, class... A> struct Handler final : I {
     HRESULT STDMETHODCALLTYPE Invoke(A... a) override { return run(a...); }
 };
 
-// The host of an https address, in small letters, or nothing. What stands before an @ is not the host.
-static std::wstring host_of(LPCWSTR uri) {
-    if (!uri || wcsncmp(uri, L"https://", 8)) return L"";
-    std::wstring h = uri + 8;
-    h.resize(std::min(h.size(), h.find_first_of(L"/?#\\")));
-    const size_t at = h.rfind(L'@');
-    if (at != std::wstring::npos) h.erase(0, at + 1);
-    h.resize(std::min(h.size(), h.find(L':')));
-    CharLowerBuffW(&h[0], (DWORD)h.size());
-    return h;
-}
-static bool allowed(const std::wstring &host) {
-    for (const std::wstring &a : svc().hosts) {
-        if (a[0] == L'.') { // the site and everything under it
-            if (host == a.substr(1) || (host.size() > a.size() && !host.compare(host.size() - a.size(), a.size(), a))) return true;
-        } else if (a.back() == L'.') { // a country's ending: com, de, co.uk, com.br
-            if (host.compare(0, a.size(), a)) continue;
-            const std::wstring end = host.substr(a.size());
-            const size_t dot = end.find(L'.');
-            if (end == L"com" || (end.size() == 2 && dot == std::wstring::npos) || (dot != std::wstring::npos && end.size() == dot + 3 && (end.substr(0, dot) == L"co" || end.substr(0, dot) == L"com"))) return true;
-        } else if (host == a) return true;
-    }
-    return false;
-}
-static bool from_music(LPCWSTR uri) { return uri && !wcsncmp(uri, svc().home, wcslen(svc().home)); }
+static bool allowed(LPCWSTR uri) { return sites::allowed(svc(), host_of(uri)); }
 
 static HRESULT on_message(ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *args) {
     LPWSTR uri = nullptr, text = nullptr;
-    if (SUCCEEDED(args->get_Source(&uri)) && from_music(uri) && SUCCEEDED(args->TryGetWebMessageAsString(&text)) && text) from_page(text);
+    if (SUCCEEDED(args->get_Source(&uri)) && sites::is_music(svc(), uri) && SUCCEEDED(args->TryGetWebMessageAsString(&text)) && text) from_page(text);
     CoTaskMemFree(uri);
     CoTaskMemFree(text);
     return S_OK;
 }
-static void stopped(LPCWSTR uri) {
-    const std::wstring h = host_of(uri);
-    g_stopped = h.empty() ? L"an address that is not secure" : h;
-    say("did not go to %ls", g_stopped.c_str());
-    InvalidateRect(g_window, nullptr, TRUE);
+static std::wstring stopped(LPCWSTR uri) { // what to show for an address the window did not go to
+    std::wstring h = host_of(uri);
+    if (h.empty()) h = L"an address that is not secure";
+    say("did not go to %ls", h.c_str());
+    return h;
 }
-static HRESULT on_new_window(ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *args) {
-    LPWSTR uri = nullptr;
-    args->get_Uri(&uri);
-    // A sign-in may need a window of its own. WebView2 makes it, with the address at its top.
-    if (!g_signing_in || !allowed(host_of(uri))) { args->put_Handled(TRUE); if (g_signing_in) stopped(uri); }
-    CoTaskMemFree(uri);
-    return S_OK;
-}
+static void went(const char *what, LPCWSTR uri) { if (!sites::is_music(svc(), uri)) say("%s %ls", what, host_of(uri).c_str()); } // never the whole address: it can hold secrets
+static HRESULT on_new_window(ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *args);
 static HRESULT on_starting(ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *args) {
     LPWSTR uri = nullptr;
-    if (SUCCEEDED(args->get_Uri(&uri)) && uri && wcscmp(uri, L"about:blank") && !allowed(host_of(uri))) { args->put_Cancel(TRUE); stopped(uri); }
-    else { g_ready = false; g_stopped.clear(); }
+    if (SUCCEEDED(args->get_Uri(&uri)) && uri && wcscmp(uri, L"about:blank") && !allowed(uri)) { args->put_Cancel(TRUE); g_stopped = stopped(uri); }
+    else { g_ready = false; g_stopped.clear(); went("page:", uri); if (g_state.flags & F_READY) { set_flag(F_READY, false); publish(); } }
+    InvalidateRect(g_window, nullptr, TRUE);
     CoTaskMemFree(uri);
     return S_OK;
 }
-static HRESULT on_source(ICoreWebView2 *, ICoreWebView2SourceChangedEventArgs *) { InvalidateRect(g_window, nullptr, TRUE); return S_OK; }
-static HRESULT on_completed(ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *args) {
+static HRESULT on_source(ICoreWebView2 *, ICoreWebView2SourceChangedEventArgs *) { if (g_button_in) SetWindowTextW(g_button_in, at_music() ? L"Sign in" : L"Start over"); InvalidateRect(g_window, nullptr, TRUE); return S_OK; }
+static HRESULT on_completed(ICoreWebView2 *view, ICoreWebView2NavigationCompletedEventArgs *args) {
     BOOL ok = FALSE;
     COREWEBVIEW2_WEB_ERROR_STATUS why;
     args->get_IsSuccess(&ok);
@@ -401,6 +387,9 @@ static HRESULT on_completed(ICoreWebView2 *, ICoreWebView2NavigationCompletedEve
         publish();
         SetTimer(g_window, 2, 15000, nullptr);
     }
+    LPWSTR uri = nullptr;
+    if (ok && SUCCEEDED(view->get_Source(&uri)) && sites::after_sign_in(svc(), uri)) { say("signed in there, so on to the music page"); go(svc().home); }
+    CoTaskMemFree(uri);
     return S_OK;
 }
 static std::wstring read_utf8(const std::wstring &path);
@@ -435,6 +424,17 @@ static void no_runtime(HRESULT hr) {
     if (g_selftest) PostQuitMessage(1);
 }
 
+static void set_up_page(ICoreWebView2 *view) { // the music page and the windows it opens
+    ICoreWebView2Settings *s = nullptr;
+    if (FAILED(view->get_Settings(&s)) || !s) return;
+    s->put_AreDevToolsEnabled(FALSE);
+    s->put_AreHostObjectsAllowed(FALSE);
+    s->put_IsStatusBarEnabled(FALSE);
+    ICoreWebView2Settings4 *s4 = nullptr; // it neither offers to keep passwords nor fills in forms
+    if (SUCCEEDED(s->QueryInterface(__uuidof(ICoreWebView2Settings4), (void **)&s4)) && s4) { s4->put_IsPasswordAutosaveEnabled(FALSE); s4->put_IsGeneralAutofillEnabled(FALSE); s4->Release(); }
+    s->Release();
+}
+
 static HRESULT on_controller(HRESULT hr, ICoreWebView2Controller *c) {
     g_making = false;
     if (FAILED(hr) || !c) { no_runtime(hr); return S_OK; }
@@ -443,15 +443,7 @@ static HRESULT on_controller(HRESULT hr, ICoreWebView2Controller *c) {
     c->AddRef();
     c->get_CoreWebView2(&g_view);
     layout();
-    ICoreWebView2Settings *s = nullptr;
-    if (SUCCEEDED(g_view->get_Settings(&s)) && s) {
-        s->put_AreDevToolsEnabled(FALSE);
-        s->put_AreHostObjectsAllowed(FALSE);
-        s->put_IsStatusBarEnabled(FALSE);
-        ICoreWebView2Settings4 *s4 = nullptr; // it neither offers to keep passwords nor fills in forms
-        if (SUCCEEDED(s->QueryInterface(__uuidof(ICoreWebView2Settings4), (void **)&s4)) && s4) { s4->put_IsPasswordAutosaveEnabled(FALSE); s4->put_IsGeneralAutofillEnabled(FALSE); s4->Release(); }
-        s->Release();
-    }
+    set_up_page(g_view);
     EventRegistrationToken t;
     g_view->add_WebMessageReceived(new Handler<ICoreWebView2WebMessageReceivedEventHandler, ICoreWebView2 *, ICoreWebView2WebMessageReceivedEventArgs *>(on_message), &t);
     g_view->add_NewWindowRequested(new Handler<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *>(on_new_window), &t);
@@ -470,8 +462,17 @@ static HRESULT on_controller(HRESULT hr, ICoreWebView2Controller *c) {
         v8->add_IsDocumentPlayingAudioChanged(new Handler<ICoreWebView2IsDocumentPlayingAudioChangedEventHandler, ICoreWebView2 *, IUnknown *>(on_sound), &t);
         v8->Release();
     }
-    g_view->AddScriptToExecuteOnDocumentCreated(script_for(svc()).c_str(), nullptr);
-    go(svc().home);
+    // The first page may only open once the script is sure to be in it.
+    const std::wstring script = script_for(svc());
+    ICoreWebView2 *const view = g_view;
+    auto open = [view](HRESULT done) {
+        if (view != g_view) return S_OK; // another service meanwhile
+        if (FAILED(done)) { say("the page script was not taken: 0x%08lX", (unsigned long)done); set_flag(F_BROKEN, true); publish(); }
+        go(svc().home);
+        return S_OK;
+    };
+    hr = script.empty() ? E_FAIL : g_view->AddScriptToExecuteOnDocumentCreated(script.c_str(), new Handler<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler, HRESULT, LPCWSTR>([open](HRESULT done, LPCWSTR) { return open(done); }));
+    if (FAILED(hr)) open(hr);
     return S_OK;
 }
 static HRESULT on_environment(HRESULT hr, ICoreWebView2Environment *env) {
@@ -479,18 +480,25 @@ static HRESULT on_environment(HRESULT hr, ICoreWebView2Environment *env) {
     LPWSTR v = nullptr;
     if (SUCCEEDED(env->get_BrowserVersionString(&v)) && v) say("WebView2 %ls", v);
     CoTaskMemFree(v);
+    if (g_environment) g_environment->Release();
+    g_environment = env; // for the windows a sign-in opens
+    env->AddRef();
     hr = env->CreateCoreWebView2Controller(g_window, new Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller *>(on_controller));
     if (FAILED(hr)) { g_making = false; no_runtime(hr); }
     return S_OK;
 }
 
 static void erase() {
+    close_popups();
     ICoreWebView2_13 *v = nullptr;
     ICoreWebView2Profile *p = nullptr;
     ICoreWebView2Profile2 *p2 = nullptr;
     if (g_view && SUCCEEDED(g_view->QueryInterface(__uuidof(ICoreWebView2_13), (void **)&v)) && v && SUCCEEDED(v->get_Profile(&p)) && p && SUCCEEDED(p->QueryInterface(__uuidof(ICoreWebView2Profile2), (void **)&p2)) && p2)
-        p2->ClearBrowsingDataAll(new Handler<ICoreWebView2ClearBrowsingDataCompletedHandler, HRESULT>(on_erased));
-    else MessageBoxW(g_window, (L"Close the game, then delete this folder:\n" + g_data + L"\\" + svc().id).c_str(), L"Flamingo FM", MB_ICONINFORMATION);
+    {
+        const int service = g_service;
+        const HRESULT hr = p2->ClearBrowsingDataAll(new Handler<ICoreWebView2ClearBrowsingDataCompletedHandler, HRESULT>([service](HRESULT done) { if (service == g_service) on_erased(done); return S_OK; }));
+        if (FAILED(hr)) on_erased(hr); // it did not even start
+    } else { say("erase: this WebView2 can't"); by_hand(); }
     if (p2) p2->Release();
     if (p) p->Release();
     if (v) v->Release();
@@ -507,6 +515,7 @@ static void layout() {
     GetClientRect(g_window, &r);
     const bool in = g_state.flags & F_SIGNED_IN;
     ShowWindow(g_button_in, in ? SW_HIDE : SW_SHOW);
+    SetWindowTextW(g_button_in, at_music() ? L"Sign in" : L"Start over");
     SetWindowTextW(g_button_close, g_game ? L"Back to the game" : L"Close");
     int x = r.right;
     for (HWND b : {g_button_close, g_button_erase, g_button_in}) { x -= px(174); MoveWindow(b, x, px(12), px(162), px(32), TRUE); }
@@ -519,13 +528,14 @@ static void layout() {
     if (g_controller && r.bottom > page.top) g_controller->put_Bounds(page);
     InvalidateRect(g_window, nullptr, TRUE);
 }
-static void paint_strip(HDC dc) {
+// The top of a window: the real address of the page below it, and two lines about it.
+static void paint_strip(HWND w, HDC dc, ICoreWebView2 *view, const std::wstring &not_gone_to, int buttons) {
     LPWSTR uri = nullptr;
-    if (g_view) g_view->get_Source(&uri);
+    if (view) view->get_Source(&uri);
     const std::wstring host = host_of(uri);
     CoTaskMemFree(uri);
     RECT r;
-    GetClientRect(g_window, &r);
+    GetClientRect(w, &r);
     r.bottom = px(STRIP);
     HBRUSH back = CreateSolidBrush(RGB(24, 22, 28));
     FillRect(dc, &r, back);
@@ -540,10 +550,107 @@ static void paint_strip(HDC dc) {
         SelectObject(dc, was);
         DeleteObject(f);
     };
-    line(host.empty() ? L"Opening " + std::wstring(svc().name) : L"https://" + host, 12, 18, true, RGB(255, 255, 255), 714);
-    line(g_stopped.empty() ? L"This is the website itself, shown by Microsoft Edge WebView2. Flamingo FM does not read or keep what you type here." : L"Stopped: the page tried to open " + g_stopped + L", which is not part of " + svc().name + L".",
-        50, 13, false, g_stopped.empty() ? RGB(200, 198, 206) : RGB(255, 170, 90), 18);
+    const bool google = g_service == SV_SPOTIFY && !host.compare(0, 16, L"accounts.google.");
+    line(host.empty() ? L"Opening " + std::wstring(svc().name) : L"https://" + host, 12, 18, true, RGB(255, 255, 255), buttons);
+    if (!not_gone_to.empty()) line(L"Stopped: the page tried to open " + not_gone_to + L", which is not part of " + svc().name + L".", 50, 13, false, RGB(255, 170, 90), 18);
+    else if (google) line(L"Google doesn\u2019t accept you here? Press \u201cStart over\u201d and type your Google email address on Spotify\u2019s own page instead of choosing Google.", 50, 13, false, RGB(255, 214, 150), 18);
+    else line(L"This is the website itself, shown by Microsoft Edge WebView2. Flamingo FM does not read or keep what you type here.", 50, 13, false, RGB(200, 198, 206), 18);
     line(L"Signing in is optional. The browser part keeps you signed in on this PC only, and \u201cSign out and erase\u201d removes it all.", 73, 13, false, RGB(200, 198, 206), 18);
+}
+
+// ---- windows that a sign-in opens ----
+// WebView2 would make a bare one by itself. These are ours, so the same rules hold in them: only the service's
+// own sites and sign-ins, the real address at the top, and no window out of a window.
+
+struct Popup { HWND window; ICoreWebView2Controller *controller; ICoreWebView2 *view; std::wstring stopped; };
+static std::vector<Popup *> g_popups;
+static void close_popups() { while (!g_popups.empty()) DestroyWindow(g_popups.back()->window); }
+
+static LRESULT CALLBACK popup_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    Popup *p = (Popup *)GetWindowLongPtrW(w, GWLP_USERDATA);
+    switch (m) {
+        case WM_SIZE:
+            if (p && p->controller && wp != SIZE_MINIMIZED) { RECT r; GetClientRect(w, &r); r.top = px(STRIP); if (r.bottom > r.top) p->controller->put_Bounds(r); }
+            InvalidateRect(w, nullptr, TRUE);
+            return 0;
+        case WM_PAINT: { PAINTSTRUCT s; HDC dc = BeginPaint(w, &s); paint_strip(w, dc, p ? p->view : nullptr, p ? p->stopped : L"", 18); EndPaint(w, &s); return 0; }
+        case WM_CLOSE: DestroyWindow(w); return 0;
+        case WM_NCDESTROY:
+            if (p) {
+                g_popups.erase(std::remove(g_popups.begin(), g_popups.end(), p), g_popups.end());
+                if (p->controller) { p->controller->Close(); p->controller->Release(); }
+                if (p->view) p->view->Release();
+                delete p;
+            }
+            SetWindowLongPtrW(w, GWLP_USERDATA, 0);
+            return 0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+static HRESULT on_new_window(ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *args) {
+    args->put_Handled(TRUE); // never one of WebView2's own
+    LPWSTR uri = nullptr;
+    args->get_Uri(&uri);
+    const bool blank = !uri || !*uri || !wcscmp(uri, L"about:blank"); // some open it empty, and send it on later
+    const bool may = g_signing_in && g_environment && g_popups.size() < 3 && (blank || allowed(uri));
+    if (!may) { if (g_signing_in && !blank) { g_stopped = stopped(uri); InvalidateRect(g_window, nullptr, TRUE); } CoTaskMemFree(uri); return S_OK; }
+    went("window:", uri);
+    CoTaskMemFree(uri);
+
+    ICoreWebView2Deferral *later = nullptr;
+    if (FAILED(args->GetDeferral(&later)) || !later) return S_OK;
+    RECT r;
+    GetWindowRect(g_window, &r);
+    const HWND w = CreateWindowExW(WS_EX_TOPMOST, L"FlamingoFMPopup", (std::wstring(L"Flamingo FM: ") + svc().name).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.left + px(60), r.top + px(60), px(960), px(760), g_window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!w) { later->Complete(); later->Release(); return S_OK; }
+    Popup *p = new Popup{w, nullptr, nullptr, L""};
+    SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)p);
+    g_popups.push_back(p);
+    args->AddRef();
+    auto made = [w, args, later](HRESULT hr, ICoreWebView2Controller *c) {
+        auto here = std::find_if(g_popups.begin(), g_popups.end(), [&](Popup *q) { return q->window == w; });
+        ICoreWebView2 *view = nullptr;
+        if (here == g_popups.end()) { if (c) c->Close(); } // closed meanwhile
+        else if (FAILED(hr) || !c || FAILED(c->get_CoreWebView2(&view)) || !view) { say("a sign-in window did not open: 0x%08lX", (unsigned long)hr); DestroyWindow(w); }
+        else {
+            Popup *q = *here;
+            q->controller = c;
+            c->AddRef();
+            q->view = view;
+            set_up_page(view);
+            EventRegistrationToken t;
+            view->add_NavigationStarting(new Handler<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *>([q](ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *a) {
+                LPWSTR to = nullptr;
+                if (SUCCEEDED(a->get_Uri(&to)) && to && wcscmp(to, L"about:blank") && !allowed(to)) { a->put_Cancel(TRUE); q->stopped = stopped(to); }
+                else { q->stopped.clear(); went("window:", to); }
+                CoTaskMemFree(to);
+                InvalidateRect(q->window, nullptr, TRUE);
+                return S_OK;
+            }), &t);
+            view->add_NewWindowRequested(new Handler<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *>([q](ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *a) {
+                LPWSTR to = nullptr;
+                a->put_Handled(TRUE);
+                a->get_Uri(&to);
+                say("no window out of a sign-in window");
+                CoTaskMemFree(to);
+                return S_OK;
+            }), &t);
+            view->add_SourceChanged(new Handler<ICoreWebView2SourceChangedEventHandler, ICoreWebView2 *, ICoreWebView2SourceChangedEventArgs *>([q](ICoreWebView2 *, ICoreWebView2SourceChangedEventArgs *) { InvalidateRect(q->window, nullptr, TRUE); return S_OK; }), &t);
+            view->add_WindowCloseRequested(new Handler<ICoreWebView2WindowCloseRequestedEventHandler, ICoreWebView2 *, IUnknown *>([w](ICoreWebView2 *, IUnknown *) { PostMessageW(w, WM_CLOSE, 0, 0); return S_OK; }), &t);
+            args->put_NewWindow(view);
+            ShowWindow(w, SW_SHOWNORMAL);
+            SendMessageW(w, WM_SIZE, SIZE_RESTORED, 0);
+            SetForegroundWindow(w);
+        }
+        later->Complete();
+        later->Release();
+        args->Release();
+        return S_OK;
+    };
+    const HRESULT hr = g_environment->CreateCoreWebView2Controller(w, new Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller *>(made));
+    if (FAILED(hr)) made(hr, nullptr);
+    return S_OK;
 }
 
 static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
@@ -559,7 +666,7 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             layout();
             return 0;
         }
-        case WM_PAINT: { PAINTSTRUCT p; paint_strip(BeginPaint(w, &p)); EndPaint(w, &p); return 0; }
+        case WM_PAINT: { PAINTSTRUCT p; { HDC dc = BeginPaint(w, &p); paint_strip(w, dc, g_view, g_stopped, 714); } EndPaint(w, &p); return 0; }
         case WM_COMMAND:
             if (LOWORD(wp) == ID_IN) sign_in();
             else if (LOWORD(wp) == ID_LIST && HIWORD(wp) == CBN_SELCHANGE) { change_service((int)SendMessageW(g_list, CB_GETCURSEL, 0, 0)); layout(); }
@@ -581,11 +688,11 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
-struct Watch { HANDLE game, command; };
+struct Watch { HANDLE game, quit, command; }; // the game, or the plugin, says it is over; or there is a command
 static DWORD WINAPI watch(void *p) {
     Watch *w = (Watch *)p;
-    HANDLE h[2] = {w->game, w->command};
-    while (WaitForMultipleObjects(2, h, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) PostMessageW(g_window, WM_COMMANDS, 0, 0);
+    HANDLE h[3] = {w->game, w->quit, w->command};
+    while (WaitForMultipleObjects(3, h, FALSE, INFINITE) == WAIT_OBJECT_0 + 2) PostMessageW(g_window, WM_COMMANDS, 0, 0);
     PostMessageW(g_window, WM_GAME_GONE, 0, 0);
     return 0;
 }
@@ -657,6 +764,10 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = L"FlamingoFMPlayer";
     RegisterClassW(&wc);
+    wc.lpfnWndProc = popup_proc;
+    wc.lpszClassName = L"FlamingoFMPopup";
+    RegisterClassW(&wc);
+    wc.lpszClassName = L"FlamingoFMPlayer";
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN), w = sw < 1280 ? sw - 80 : 1200, h = sh < 980 ? sh - 120 : 860;
     g_window = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"Flamingo FM", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, (sw - w) / 2, (sh - h) / 2, w, h, nullptr, nullptr, self, nullptr);
     if (!g_window) return 1;
@@ -678,9 +789,11 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
         watching.game = OpenProcess(SYNCHRONIZE, FALSE, g_game);
         fm_name(name, 96, g_key.c_str(), L"command");
         watching.command = OpenEventW(SYNCHRONIZE, FALSE, name);
+        fm_name(name, 96, g_key.c_str(), L"quit");
+        watching.quit = OpenEventW(SYNCHRONIZE, FALSE, name);
         fm_name(name, 96, g_key.c_str(), L"state");
         g_state_event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
-        if (!g_shared || g_shared->magic != FM_MAGIC || g_shared->version != FM_VERSION || !watching.game || !watching.command || !g_state_event) { say("no game to connect to"); return 1; }
+        if (!g_shared || g_shared->magic != FM_MAGIC || g_shared->version != FM_VERSION || !watching.game || !watching.command || !watching.quit || !g_state_event) { say("no game to connect to"); return 1; }
         CloseHandle(CreateThread(nullptr, 0, watch, &watching, 0, nullptr));
         g_state.volume = 50;
         publish();
@@ -692,6 +805,7 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+    close_popups();
     if (g_controller) g_controller->Close();
     say("closed");
     return 0;

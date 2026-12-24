@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "Only for test/spotify.js: a page without a browser",
+  "devDependencies": { "jsdom": "26.1.0" }
+}
