@@ -12,25 +12,28 @@ const signedIn = () => !!$('user-widget-link');
 const seconds = t => { const n = String(t || '').match(/\d+/g); return n ? n.reduce((s, v) => s * 60 + +v, 0) : 0; };
 
 // ---- going to a page, and what is on it ----
-const looks = () => [location.pathname, words($('entityTitle') || main().querySelector('h1')), main().querySelector(ROW + ' a[href^="/track/"]')?.getAttribute('href'), main().querySelector(CARD)?.getAttribute('aria-labelledby'), all(ROW, main()).length, all(CARD, main()).length].join('|');
+const looks = () => [words($('entityTitle') || main().querySelector('h1')), main().querySelector(ROW + ' a[href^="/track/"]')?.getAttribute('href'), main().querySelector(CARD)?.getAttribute('aria-labelledby'), all(ROW, main()).length, all(CARD, main()).length].join('|');
 const there = path => decodeURI(location.pathname).replace(/^\/intl-[a-z]+/, '') === decodeURI(path);
-async function settle(before) { // until the page shows something new and stops changing
-  let was = '';
-  for (let i = 0; i < 40; i++) {
-    await sleep(200);
-    const is = looks();
-    if (is === was && is !== before && main().querySelector(ROW + ',' + CARD)) return;
-    was = is;
+async function settle(before, some) { // until the page shows something new and stops changing. some: called as soon as there is something
+  let was = '', since = Date.now(), first = true;
+  const start = since;
+  while (Date.now() - start < 8000) {
+    await sleep(60);
+    const is = looks(), t = Date.now();
+    if (is !== was) { was = is; since = t; }
+    if ((is === before && t - start < 2500) || !main().querySelector(ROW + ',' + CARD)) continue;
+    if (t - since >= 240) return;
+    if (first && t - since >= 60) { first = false; some?.(); }
   }
 }
 let line = Promise.resolve(); // there is one page, so one thing at a time
 const alone = work => { const r = line.then(work); line = r.catch(() => { }); return r; };
-async function visit(path) {
+async function visit(path, some) {
   if (there(path) && main().querySelector(ROW + ',' + CARD)) return;
   const before = looks();
   history.pushState({}, '', path);
   dispatchEvent(new PopStateEvent('popstate', { state: {} }));
-  await settle(before);
+  await settle(before, some);
 }
 const key = (title, artist) => title + '|' + artist;
 function row(e, page) {
@@ -68,22 +71,25 @@ function take(p, page) { // the songs, then the cards; each once
 }
 function further(p, page) { // the page fills as it is scrolled
   p.parts = 40;
-  let dry = 0;
+  let dry = 0, most = 3;
   p.more = () => alone(async () => {
-    if (!there(page)) return false;
+    if (shown() !== p) return true;
+    if (!there(page)) { await visit(page); most = 20; } // back again: first past what is already in the list
     all(ROW + ',' + CARD, main()).at(-1)?.scrollIntoView();
     await sleep(500);
     dry = take(p, page) ? 0 : dry + 1;
-    return dry < 3;
+    return dry < most;
   });
 }
 const open = (p, page, long = true) => alone(async () => {
-  await visit(page);
+  const whole = () => /^\/(playlist|album|artist|collection)\b/.test(page) && $('play-button', $('action-bar-row') || main());
+  const top = () => { if (whole() && !p.items[0]?.whole) p.items.unshift({ title: 'Play all', sub: '', play: true, page, whole: true }); };
+  await visit(page, () => { take(p, page); top(); p.early?.(); });
   const title = words($('entityTitle')) || (/^\/artist\//.test(page) && words(main().querySelector('h1')));
   if (title) p.head = title;
   take(p, page);
   if (!p.items.length) return 'Nothing here';
-  if (/^\/(playlist|album|artist|collection)\b/.test(page) && $('play-button', $('action-bar-row') || main())) p.items.unshift({ title: 'Play all', sub: '', play: true, page, whole: true });
+  top();
   if (long) further(p, page);
 });
 
@@ -163,7 +169,7 @@ const choose = (it, name, inner) => alone(async () => { // opened again, because
 service = {
   name: 'Spotify',
   async ready() {
-    for (let i = 0; i < 120 && !$('login-button') && !signedIn(); i++) await sleep(250);
+    for (let i = 0; i < 300 && !$('login-button') && !signedIn(); i++) await sleep(100);
     if (!$('login-button') && !signedIn()) throw new Error('the page looks different');
     let was = '', at = 0;
     setInterval(() => { // the sound comes from outside the page's elements, so no event tells

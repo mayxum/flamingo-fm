@@ -166,6 +166,7 @@ async function lyrics(p, videoId) {
 const stillThere = () => { const b = document.querySelector('ytmusic-you-there-renderer button'); return b?.offsetParent ? b : null; };
 service = {
   name: 'YouTube Music',
+  async ready() { for (let i = 0; i < 150 && !app()?.networkManager?.fetch; i++) await sleep(100); },
   signedIn,
   now() {
     const p = player();

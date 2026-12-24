@@ -77,7 +77,7 @@ const from = m => ({ title: m.attributes?.name || m.title, sub: m.attributes?.ar
 service = {
   name: 'Apple Music',
   async ready() {
-    for (let i = 0; i < 120 && !kit; i++) { try { kit = window.MusicKit?.getInstance?.(); } catch { } if (!kit) await sleep(250); }
+    for (let i = 0; i < 300 && !kit; i++) { try { kit = window.MusicKit?.getInstance?.(); } catch { } if (!kit) await sleep(100); }
     if (!kit) throw new Error('MusicKit is not there');
     for (const e of ['playbackStateDidChange', 'nowPlayingItemDidChange', 'queueItemsDidChange', 'shuffleModeDidChange', 'repeatModeDidChange'])
       kit.addEventListener(e, () => setTimeout(report, 60));

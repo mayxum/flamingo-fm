@@ -74,24 +74,32 @@ function send_page(same = 0) { // same: only the marks or the end changed, so th
 // fill(page) puts rows in page.items, or returns a note that says why there are none.
 // It may set page.more: a function that adds the next part and says whether another follows.
 async function push(tab, head, fill, root = false) {
-  const p = { head, items: [], busy: true, row: 0, at: Date.now(), signedIn: service.signedIn() };
+  const p = { head, items: [], busy: true, row: 0, at: Date.now(), signedIn: service.signedIn(), track };
+  p.early = () => { if (p.busy && p.items.length) { p.busy = false; if (shown() === p) send_page(); } }; // the first rows, while the rest still comes
   if (root) tabs[tab] = [p]; else tabs[tab].push(p);
   if (tab === view) send_page();
   try { p.note = await fill(p) || ''; } catch (e) { p.note = service.name + ' did not answer. Try again.'; p.at = 0; log(e); }
+  const again = p.busy ? 0 : 1; // its first rows already show, so the place in the list stays
   p.busy = false;
-  if (shown() === p) send_page();
+  p.whole = true;
+  if (Date.now() - p.at > 1500 && p.at) send('log', `tab ${tab} took ${Date.now() - p.at} ms`);
+  if (shown() === p) send_page(again);
   if (p.more && !p.note) rest(p);
 }
-async function rest(p) { // a long list comes in parts
+async function rest(p) { // a long list comes in parts, while it is the one that shows
+  if (p.resting) return;
+  p.resting = true;
   try {
-    for (let i = 0; i < (p.parts || 10) && p.more && p.items.length < MOST; i++) {
+    for (p.part ??= 0; p.part < (p.parts || 10) && p.more && p.items.length < MOST; p.part++) {
       await sleep(300);
-      if (!tabs.some(t => t.includes(p))) return;
+      if (shown() !== p) break;
       if (!await p.more()) p.more = null;
       if (shown() === p) send_page(1);
     }
-  } catch (e) { log(e); }
+  } catch (e) { p.more = null; log(e); }
+  p.resting = false;
 }
+function send_again(p) { send_page(); if (p.whole && p.more && !p.note) rest(p); }
 const searches = () => { try { return JSON.parse(kept.get('searches')) || []; } catch { return []; } };
 function search(query) {
   kept.set('searches', JSON.stringify([query, ...searches().filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 20)));
@@ -106,14 +114,26 @@ const roots = {
 function show(which) {
   view = which;
   const p = shown();
-  // What was open in a tab is still there, unless it is old or the account changed.
-  if (p && !p.busy && which !== QUEUE && Date.now() - p.at < 600000 && p.signedIn === service.signedIn()) return send_page();
+  // What was open in a tab is still there, unless the account changed. If it is old, it shows until the new one is there.
+  if (p && p.whole && p.signedIn === service.signedIn()) {
+    if (which === QUEUE) { if (p.items.length && p.track === track) { send_page(); return remark(); } }
+    else if (p.at) { send_again(p); if (Date.now() - p.at > 600000 && tabs[which].length === 1) refresh(which, p); return; }
+  }
   push(which, '', roots[which], true);
+}
+async function refresh(which, old) {
+  const p = { head: '', items: [], row: old.row, at: Date.now(), signedIn: old.signedIn, track, early() { } };
+  old.at = Date.now(); // once at a time
+  try { p.note = await roots[which](p) || ''; } catch (e) { return log(e); }
+  p.whole = true;
+  if (tabs[which].length !== 1 || tabs[which][0] !== old || !p.items.length) return;
+  tabs[which] = [p];
+  if (shown() === p) send_page(1);
 }
 function back() {
   if (tabs[view].length < 2) return;
   tabs[view].pop();
-  send_page();
+  send_again(shown());
 }
 // A new song plays: the marks move, and the queue may have changed.
 async function remark() {
@@ -197,5 +217,6 @@ function run() { // the service file calls this last
     send('ready', service.signedIn() ? 1 : 0);
     report();
   };
-  if (document.readyState === 'complete') begin(); else window.addEventListener('load', begin);
+  // Not the 'load' event: it waits for every picture. ready() looks for what the service needs.
+  if (document.readyState !== 'loading') begin(); else document.addEventListener('DOMContentLoaded', begin);
 }

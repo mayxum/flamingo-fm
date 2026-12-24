@@ -119,12 +119,12 @@ static void go(const wchar_t *where) { if (g_view) g_view->Navigate(where); }
 static void layout();
 static void open_service();
 
-// Spotify's page fills its lists only while it counts as visible, so it does for a while after each request for one.
+// A page that counts as hidden runs slowly: its timers wait and Windows gives it the last turn. So it counts as
+// visible for a while after each request for a list. Spotify's fills its lists only then, so for longer.
 static bool g_reading;
 static void set_visible() { if (g_controller) g_controller->put_IsVisible(g_signing_in || g_reading || (!g_sounded && !g_never_visible)); }
 static void read_page() {
-    if (g_service != SV_SPOTIFY) return;
-    SetTimer(g_window, 5, 30000, nullptr);
+    SetTimer(g_window, 5, g_service == SV_SPOTIFY ? 30000 : 8000, nullptr);
     if (!g_reading) { g_reading = true; set_visible(); }
 }
 
