@@ -8,27 +8,42 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const code = '(() => {' + ['core', 'spotify'].map(f => fs.readFileSync(path.join(__dirname, '../web', f + '.js'), 'utf8')).join('\n') + '})();';
 
 // A page: signed in or not, with songs and cards per address. slow: how long an address takes.
-async function open({ signed, config = true, slow = 150, store = {} }) {
+// old: the player bar as it was before December 2026, without the pictures on its button.
+async function open({ signed, config = true, slow = 150, store = {}, old = false, late = 0 }) { // late: how long the sound takes after a press
+  const PLAY = 'M3 1.713a.7.7 0 0 1 1.05-.607z', PAUSE = 'M2.7 1a.7.7 0 0 0-.7.7z';
   const row = (n, i) => `<div role="row" aria-rowindex="${i + 2}"><div data-testid="tracklist-row"><button aria-label="Play">p</button><a href="/track/${n}">Song ${n}</a><a href="/artist/x">Artist</a><button data-testid="more-button">m</button><div>3:21</div></div></div>`;
   const card = (kind, id) => `<div data-encore-id="card" aria-labelledby="card-title-spotify:${kind}:${id}-0"><p id="card-title-spotify:${kind}:${id}-0">The ${kind} ${id}</p><div id="card-subtitle-spotify:${kind}:${id}-0"><span>E</span><span>Someone</span></div><button data-testid="play-button">p</button></div>`;
+  // A song card without a play button, and the lines of the new search page.
+  const bare = id => `<div data-encore-id="card" aria-labelledby="card-title-spotify:track:${id}-0"><p id="card-title-spotify:track:${id}-0">Song ${id}</p><div id="card-subtitle-spotify:track:${id}-0"><a href="/artist/x">Artist</a></div></div>`;
+  const line = (kind, id, n, top) => `<div role="row" aria-rowindex="${n}"><div data-encore-id="listRow" aria-labelledby="listrow-title-${top ? `spotify:${kind}:${id}` : ':r' + n + ':'}">
+    <div data-testid="media">${top ? '' : `<button aria-label="Play">p</button>`}</div><div data-testid="title"><a href="/${kind}/${id}"><p data-encore-id="listRowTitle">${kind === 'track' ? 'Song' : 'The ' + kind} ${id}</p></a></div>
+    <p data-encore-id="listRowSubtitle"><span><span>E</span><span>${kind}</span><span><a href="/artist/x">Artist</a></span><span></span></span></p>
+    <div data-testid="trailing"><button data-testid="more-button" aria-haspopup="menu">m</button><button aria-checked="false">add</button>${top ? '<div data-testid="play-button"><div><button data-testid="play-button">p</button></div></div>' : ''}</div></div></div>`;
   const pages = {
     '/': () => card('playlist', 'p1') + card('album', 'a1'),
     '/playlist/p1': () => '<h1 data-testid="entityTitle">My list</h1><div data-testid="action-bar-row"><button data-testid="play-button" id="whole">p</button></div>' + ['a', 'b', 'c'].map(row).join(''),
     '/collection/tracks': () => '<h1 data-testid="entityTitle">Liked songs</h1>' + row('z', 0),
     '/queue': () => ['q1', 'q2'].map(row).join(''),
     '/search/first': () => row('one', 0), '/search/second': () => row('two', 0), '/search/nothing': () => '<p>No results</p>',
+    '/search/list': () => line('track', 't1', 1, true) + card('playlist', 'p1') + line('track', 't2', 2) + line('show', 's1', 3) + line('album', 'a1', 4),
+    '/search/bare': () => bare('b1'),
+    '/search/german': () => `<div role="row" aria-rowindex="2"><div data-testid="tracklist-row"><button aria-label="Zu Lieblingssongs" aria-checked="false">+</button><button aria-label="Song g1 von Artist abspielen">p</button><a href="/intl-de/track/g1">Song g1</a><a href="/intl-de/artist/x">Artist</a></div></div>`,
+    '/search/hover': () => `<div role="row" aria-rowindex="2"><div data-testid="tracklist-row" class="hover"><a href="/track/h1">Song h1</a><a href="/artist/x">Artist</a></div></div>`,
+    '/search/none': () => bare('n1') + bare('v1').replace('<div ', '<div data-video-preview-card="true" '),
+    '/track/n1': () => '<h1 data-testid="entityTitle">Song n1</h1><div data-testid="action-bar-row"><button data-testid="play-button" aria-disabled="true">p</button></div>',
+    '/track/b1': () => '<h1 data-testid="entityTitle">Song b1</h1><div data-testid="action-bar-row"><button data-testid="play-button" id="own">p</button></div>' + card('album', 'a1'),
   };
   const settings = Buffer.from(JSON.stringify({ isAnonymous: !signed })).toString('base64');
   const dom = new JSDOM(`<!DOCTYPE html><body>${config ? `<script id="appServerConfig" type="text/plain">${settings}</script>` : ''}
     <header>${signed ? (config ? '' : '<button data-testid="user-widget-link">Me</button>') : '<button data-testid="login-button">Log in</button>'}</header>
     <nav>${signed ? '<p id="listrow-title-spotify:playlist:p1">My list</p><p id="listrow-subtitle-spotify:playlist:p1">Playlist</p>' : ''}</nav>
     <main></main>
-    <div id="bar"></div>
+    <aside data-testid="now-playing-bar" data-testadtype="ad-type-none"><div id="bar"></div>
     <div data-testid="volume-bar"><input type="range" min="0" max="1" step="0.1" value="0.5"></div>
     <button data-testid="control-button-shuffle" aria-checked="false"></button><button data-testid="control-button-repeat" aria-checked="false"></button>
-    <button data-testid="control-button-skip-forward"></button><button data-testid="control-button-skip-back"></button><button data-testid="control-button-playpause"></button>
+    <button data-testid="control-button-skip-forward"></button><button data-testid="control-button-skip-back"></button><button data-testid="control-button-playpause" disabled>${old ? '' : `<svg><path d="${PAUSE}"></path></svg>`}</button>
     <div data-testid="playback-position">0:10</div><div data-testid="playback-duration">3:20</div>
-    <div data-testid="playback-progressbar"><input type="range" min="0" max="200000" value="10000"></div></body>`, { url: 'https://open.spotify.com/', runScripts: 'outside-only', pretendToBeVisual: true });
+    <div data-testid="playback-progressbar"><input type="range" min="0" max="200000" value="10000"></div></aside></body>`, { url: 'https://open.spotify.com/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, d = w.document, out = [], clicks = [], media = { playbackState: 'none', metadata: null };
   let hear, turn = 0;
   Object.defineProperty(w.navigator, 'mediaSession', { value: media });
@@ -38,16 +53,21 @@ async function open({ signed, config = true, slow = 150, store = {} }) {
   for (const k in store) w.localStorage.setItem('flamingo-' + k, store[k]);
   const render = () => { if (w.closed || !w.location) return; d.querySelector('main').innerHTML = (pages[w.location.pathname] || (() => ''))(); };
   w.addEventListener('popstate', () => { const mine = ++turn; setTimeout(() => { if (mine === turn) render(); }, slow); }); // what was there stays until the new page has come
+  const big = d.querySelector('[data-testid="control-button-playpause"]');
+  const plays = on => { if (old) media.playbackState = on ? 'playing' : 'paused'; else big.querySelector('path').setAttribute('d', on ? PAUSE : PLAY); w.playing = on; big.disabled = false; };
+  const load = name => {
+    d.getElementById('bar').innerHTML = `<div data-testid="now-playing-widget${old ? '' : '-v2'}"><a data-testid="context-item-link">${name}</a><a href="/artist/x">Artist</a><button role="switch" aria-checked="false">ban</button><button aria-checked="false">like</button></div>`;
+    plays(true);
+  };
   d.addEventListener('click', e => {
-    const b = e.target.closest('button'), r = b?.closest('[data-testid="tracklist-row"]'), name = r?.querySelector('a').textContent;
+    const b = e.target.closest('button'), r = b?.closest('[data-testid="tracklist-row"], [data-encore-id="listRow"]'), name = r?.querySelector('a').textContent;
     clicks.push(name ? (b.dataset.testid || 'play') + ' ' + name : b?.id || b?.dataset.testid || e.target.textContent);
-    if (name && !b.dataset.testid) {
-      media.playbackState = 'playing';
-      d.getElementById('bar').innerHTML = `<div data-testid="now-playing-widget"><a data-testid="context-item-link">${name}</a><a href="/artist/x">Artist</a><button aria-checked="false">like</button></div>`;
-    }
+    if (name && !b.hasAttribute('aria-checked') && (!b.dataset.testid || b.dataset.testid === 'play-button')) setTimeout(load, late, name);
+    if (b?.id === 'own') setTimeout(load, late, 'Song b1');
     if (b?.dataset.testid === 'more-button') setTimeout(() => d.body.insertAdjacentHTML('beforeend', '<div id="menu">' + ['Add to queue', 'Go to artist', 'Share', 'Report'].map(t => `<button role="menuitem">${t}</button>`).join('') + '</div>'), 50);
-    if (b?.dataset.testid === 'control-button-playpause') media.playbackState = media.playbackState === 'playing' ? 'paused' : 'playing';
+    if (b?.dataset.testid === 'control-button-playpause') plays(!w.playing);
   });
+  d.addEventListener('mouseover', e => { if (e.target.className === 'hover' && !e.target.querySelector('button')) setTimeout(() => e.target.insertAdjacentHTML('afterbegin', '<button>p</button>'), 150); });
   d.addEventListener('keydown', e => { if (e.key === 'Escape') d.getElementById('menu')?.remove(); });
   setTimeout(render, 50);
   w.eval(code);
@@ -56,6 +76,7 @@ async function open({ signed, config = true, slow = 150, store = {} }) {
   return { w, d, out, clicks, media, tell, page, names: () => page()?.items.map(i => i[0]).join(), said: () => out.filter(m => m[0] === 'told').map(m => m[1]).join(), state: () => out.filter(m => m[0] === 'state').at(-1), close: () => w.close() };
 }
 
+const hear2 = (p, ...m) => p.tell(0, ...m); // without waiting for what it does
 const parts = {
   async out() {
     const p = await open({ signed: false });
@@ -98,11 +119,22 @@ const parts = {
     want(p.clicks.join() === 'play Song b' && p.state()?.[1] === '1' && p.state()[9] === 'Song b' && p.state()[7] === '1', 'its second song plays');
     want(p.page()?.items[2][2] === '5', 'and is marked');
     await p.tell(400, 'pause');
-    want(p.media.playbackState === 'paused', 'pause');
+    await wait(400);
+    want(p.w.playing === false && p.state()?.[1] === '0', 'pause, and the panel knows');
     await p.tell(400, 'pause');
-    want(p.media.playbackState === 'paused', 'pause again does not start it');
+    want(p.w.playing === false, 'pause again does not start it');
     await p.tell(400, 'resume');
-    want(p.media.playbackState === 'playing', 'resume');
+    await wait(400);
+    want(p.w.playing === true && p.state()?.[1] === '1', 'resume, and the panel knows');
+    p.clicks.length = 0;
+    await p.tell(800, 'toggle');
+    want(p.w.playing === false && p.state()?.[1] === '0' && p.clicks.join() === 'control-button-playpause', 'the play button pauses');
+    await p.tell(800, 'toggle');
+    want(p.w.playing === true && p.state()?.[1] === '1', 'and plays');
+    p.d.querySelector('[data-testid="now-playing-bar"]').dataset.testadtype = 'ad-type-ad';
+    await p.tell(1300, 'volume', 30);
+    want(p.state()?.[2] === '1', 'an advert is known');
+    p.d.querySelector('[data-testid="now-playing-bar"]').dataset.testadtype = 'ad-type-none';
     p.clicks.length = 0;
     await p.tell(200, 'next'); await p.tell(200, 'prev'); await p.tell(200, 'shuffle'); await p.tell(200, 'repeat');
     want(p.clicks.join() === 'control-button-skip-forward,control-button-skip-back,control-button-shuffle,control-button-repeat', 'next, back, shuffle, repeat');
@@ -132,10 +164,71 @@ const parts = {
     p.clicks.length = 0;
     await p.tell(200, 'play', 2);
     await p.tell(2500, 'pause');
-    want(!p.clicks.length && p.media.playbackState !== 'playing', 'a pause while the song\'s page still opens is not lost');
+    want(!p.clicks.length && !p.w.playing, 'a pause while the song\'s page still opens is not lost');
+    p.close();
+  },
+  async list() {
+    const p = await open({ signed: true });
+    await wait(500);
+    await p.tell(900, 'search', '', 'list');
+    want(p.names() === 'Song t1,Song t2,The album a1,The playlist p1,Songs,Albums,Artists,Playlists', 'the new search page: its lines come first, without podcasts');
+    want(p.page().items[1][1] === 'track \u2022 Artist' && p.page().items[1][2] === '4' && p.page().items[2][2] === '2', 'with artist and menu, and an album opens');
+    p.clicks.length = 0;
+    await p.tell(1500, 'play', 1);
+    want(p.clicks.join() === 'play Song t2' && p.state()?.[1] === '1' && p.state()[9] === 'Song t2', 'a song in it plays');
+    want(p.page()?.items[1][2] === '5', 'and is marked');
+    p.clicks.length = 0;
+    await p.tell(1500, 'play', 0);
+    want(p.clicks.join() === 'play-button Song t1' && p.state()?.[9] === 'Song t1', 'the top result plays');
+    await p.tell(900, 'search', '', 'bare');
+    p.clicks.length = 0;
+    await p.tell(1500, 'play', 0);
+    want(p.clicks.join() === 'own' && p.state()?.[9] === 'Song b1', 'a song card without a play button plays from its own page');
+    await p.tell(1200, 'view', 1);
+    want(p.names() === 'Liked songs,My list', 'the library holds no search results');
+    for (const [q, song, what] of [['german', 'g1', 'another language'], ['hover', 'h1', 'a button that comes with the mouse']]) {
+      await p.tell(900, 'search', '', q);
+      p.clicks.length = 0;
+      await p.tell(1500, 'play', 0);
+      want(p.clicks.join() === 'play Song ' + song && p.state()?.[9] === 'Song ' + song, what);
+    }
+    await p.tell(900, 'search', '', 'none');
+    want(p.names().startsWith('Song n1,Songs'), 'music videos are left out');
+    p.clicks.length = 0;
+    await p.tell(3500, 'play', 0);
+    want(!p.clicks.length && p.said() === "Spotify can't play this one", 'a song that cannot play says so');
+    p.close();
+  },
+  async races() {
+    const p = await open({ signed: true, late: 900 });
+    await wait(500);
+    await p.tell(900, 'search', '', 'bare');
+    p.clicks.length = 0;
+    await p.tell(100, 'play', 0); await p.tell(1800, 'pause');
+    want(!p.clicks.length && !p.w.playing, 'a pause on the way to the song\'s page: nothing starts');
+    await p.tell(2500, 'resume');
+    want(p.clicks.join() === 'own' && p.w.playing, 'and the radio coming back goes on with that song');
+    await p.tell(400, 'pause'); await p.tell(900, 'search', '', 'list');
+    p.clicks.length = 0;
+    await p.tell(300, 'play', 1); await p.tell(2600, 'pause');
+    want(p.clicks[0] === 'play Song t2' && !p.w.playing, 'sound that comes after the pause is stopped again');
+    p.clicks.length = 0;
+    hear2(p, 'play', 1); hear2(p, 'pause'); hear2(p, 'play', 2 - 2);
+    await wait(2600);
+    want(p.clicks.join() === 'play-button Song t1' && p.w.playing, 'play, pause, another song: only the last one starts');
     p.close();
   },
   async old() {
+    const p = await open({ signed: true, config: false, old: true });
+    await wait(500);
+    await p.tell(900, 'search', '', 'first');
+    await p.tell(1200, 'play', 0);
+    want(p.state()?.[1] === '1' && p.state()[9] === 'Song one', 'the older player bar still works');
+    await p.tell(800, 'toggle');
+    want(p.w.playing === false && p.state()?.[1] === '0', 'and pauses');
+    p.close();
+  },
+  async button() {
     const p = await open({ signed: true, config: false });
     await wait(500);
     want(p.out.some(m => m[0] === 'ready' && m[1] === '1'), 'without those settings the account button tells');

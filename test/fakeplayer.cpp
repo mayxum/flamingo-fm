@@ -28,7 +28,7 @@ int wmain(int, wchar_t **a) {
             if (k.type == CMD_VOLUME) t.volume = k.arg;
             if (k.type == CMD_NEXT || (k.type == CMD_DUCK && !k.arg)) swprintf(t.title, 96, L"Song %u", ++t.track_gen);
             if (k.type == CMD_TOGGLE) t.flags ^= F_PLAYING;
-            if (k.type == CMD_RESUME) t.flags |= F_PLAYING;
+            if (k.type == CMD_RESUME && GetFileAttributesW(L"loading") == INVALID_FILE_ATTRIBUTES) t.flags |= F_PLAYING;
             if (k.type == CMD_PAUSE) t.flags &= ~F_PLAYING;
             if (k.type == CMD_QUIT) { fprintf(f, "quit\n"); return 0; }
             pub();

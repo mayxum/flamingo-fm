@@ -72,6 +72,7 @@ static int kind_of(int type) {
 static std::mutex g_command_lock;
 static Waiting<FmCommand> g_unsent; // under g_command_lock: there was no room for these
 static std::atomic<bool> g_some_unsent{false};
+static std::atomic<ULONGLONG> g_play_asked{0}; // when a song or the radio was last asked for
 
 static void send_unsent() { // under g_command_lock
     while (!g_unsent.empty() && fm_push(g_shared, g_unsent.first())) g_unsent.pop();
@@ -79,6 +80,7 @@ static void send_unsent() { // under g_command_lock
 }
 static void command(int type, int arg = 0, const wchar_t *text = L"", uint32_t gen = 0) {
     FmCommand c = {};
+    if (type == CMD_PLAY || type == CMD_RESUME) g_play_asked = GetTickCount64();
     c.type = type;
     c.arg = arg;
     c.gen = gen;
@@ -563,7 +565,10 @@ static DWORD WINAPI window_thread(void *) {
             const int m = radio::menu();
             if (m && m == menu_was && (m == 2) != g_menu) { // seen twice
                 g_menu = m == 2;
-                if (g_menu) { menu_paused = g_shared->state.flags & F_PLAYING; if (menu_paused) command(CMD_PAUSE); }
+                if (g_menu) { // also a song that is only on its way: it would start in the menu
+                    menu_paused = (g_shared->state.flags & F_PLAYING) || (g_play_asked && GetTickCount64() - g_play_asked < 10000);
+                    if (menu_paused) command(CMD_PAUSE);
+                }
                 else if (menu_paused) command(CMD_RESUME);
             }
             menu_was = m;

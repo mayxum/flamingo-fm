@@ -34,7 +34,8 @@ const barEl = { shuffleOn: false, repeatMode: 'NONE', onShuffleButtonClick() { t
 let volume = 100;
 const mp = { getPlayerState: () => 1, getVideoData: () => ({ video_id: 'b', title: 'Song b', author: 'Artist' }), classList: { contains: () => false }, getCurrentTime: () => 5, getDuration: () => 200, getVolume: () => volume, setVolume: v => volume = v, isMuted: () => false, unMute() { }, nextVideo() { }, previousVideo() { } };
 const document = { getElementById: () => mp, readyState: 'complete', visibilityState: 'hidden', addEventListener() { }, querySelectorAll: () => [],
-  querySelector: s => s === 'ytmusic-app' ? app : s === 'ytmusic-player-bar' ? barEl : s === '#queue' ? queue : null };
+  querySelector: s => s === 'ytmusic-app' ? app : s === 'ytmusic-player-bar' ? barEl : s === '#queue' ? queue : s === '#movie_player video' ? film : null };
+const film = { paused: false, ended: false, currentTime: 5, readyState: 4 };
 store['flamingo-volume'] = '15';
 const w = { document, location: { hostname: 'music.youtube.com', search: '' }, navigator: { mediaSession: {} }, setTimeout, URLSearchParams, CustomEvent: class { constructor(n, o) { Object.assign(this, o); } }, console,
   localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = String(v), removeItem: k => delete store[k] }, ytcfg: { get: () => signed },
@@ -70,6 +71,13 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   want(page().items[0][0] === 'Road trip', 'playlists to save to');
   await tell('play', 0);
   want(calls.at(-1)[0] === '/browse/edit_playlist' && calls.at(-1)[1].actions[0].addedVideoId === 'a' && page().depth === '1', 'saved, and back at the list');
+  const pressed = [], full = mp.getVideoData; mp.pauseVideo = () => pressed.push('pause');
+  await tell('toggle');
+  want(pressed.join() === 'pause', 'the play button pauses');
+  mp.getVideoData = () => ({}); store['flamingo-last'] = 'v1 PL1'; went.length = 0;
+  await tell('toggle');
+  want(went[0]?.watchEndpoint.videoId === 'v1' && pressed.length === 1, 'with nothing open it plays the last song');
+  mp.getVideoData = full;
   await tell('back');
   want(page().depth === '0' && page().row === '5', 'back at the library, on the playlist');
   await tell('search', '', 'abc');

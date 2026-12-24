@@ -188,6 +188,7 @@ service = {
   toggle() {
     const p = player(), still = stillThere();
     if (still) return still.click();
+    if (!p?.getVideoData?.()?.video_id) { wanted = true; return service.resume(); } // nothing is open yet
     if (p) playing() ? p.pauseVideo() : p.playVideo();
   },
   next: () => player()?.nextVideo(),

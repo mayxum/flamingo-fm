@@ -7,7 +7,10 @@ const $ = (id, from = document) => from.querySelector(`[data-testid="${id}"]`);
 const all = (sel, from = document) => [...from.querySelectorAll(sel)];
 const words = e => clean(e?.textContent, 150);
 const main = () => document.querySelector('main') || document;
-const ROW = '[data-testid="tracklist-row"]', CARD = '[data-encore-id="card"][aria-labelledby*="spotify:"]';
+const ROW = '[data-testid="tracklist-row"]', CARD = '[data-encore-id="card"][aria-labelledby*="spotify:"]:not([data-video-preview-card])';
+// Not the music videos on an artist's page: they have no play button, and Spotify keeps them from many accounts.
+// Some accounts get search results as one list of songs, albums and the rest, built in another way.
+const LINE = '[data-encore-id="listRow"]', ANY = [ROW, CARD, LINE].join();
 // The page says itself whether somebody is signed in, in the settings it comes with. Its buttons are the second way to tell.
 let anonymous;
 const signedIn = () => {
@@ -17,7 +20,7 @@ const signedIn = () => {
 const seconds = t => { const n = String(t || '').match(/\d+/g); return n ? n.reduce((s, v) => s * 60 + +v, 0) : 0; };
 
 // ---- going to a page, and what is on it ----
-const looks = () => [words($('entityTitle') || main().querySelector('h1')), main().querySelector(ROW + ' a[href^="/track/"]')?.getAttribute('href'), main().querySelector(CARD)?.getAttribute('aria-labelledby'), all(ROW, main()).length, all(CARD, main()).length].join('|');
+const looks = () => [words($('entityTitle') || main().querySelector('h1')), main().querySelector(ROW + ' a[href*="/track/"]')?.getAttribute('href'), main().querySelector(CARD)?.getAttribute('aria-labelledby'), all(ROW, main()).length, all(CARD, main()).length, main().querySelector(LINE + ' [data-testid="title"] a')?.getAttribute('href'), all(LINE, main()).length].join('|');
 const there = path => decodeURI(location.pathname).replace(/^\/intl-[a-z]+/, '') === decodeURI(path);
 async function settle(before, some) { // until the page shows something new and stops changing. some: called as soon as there is something
   let was = '', since = Date.now(), first = true;
@@ -26,27 +29,29 @@ async function settle(before, some) { // until the page shows something new and 
     await sleep(60);
     const is = looks(), t = Date.now();
     if (is !== was) { was = is; since = t; }
-    if ((is === before && t - start < 2500) || !main().querySelector(ROW + ',' + CARD)) continue;
+    if ((is === before && t - start < 2500) || !main().querySelector(ANY)) continue;
     if (t - since >= 240) return;
     if (first && t - since >= 60) { first = false; some?.(); }
   }
 }
 let line = Promise.resolve(); // there is one page, so one thing at a time
 const alone = work => { const r = line.then(work); line = r.catch(() => { }); return r; };
+const go = path => { history.pushState({}, '', path); dispatchEvent(new PopStateEvent('popstate', { state: {} })); };
 async function visit(path, some) {
-  if (there(path) && main().querySelector(ROW + ',' + CARD)) return;
+  if (there(path) && main().querySelector(ANY)) return;
   const before = looks();
-  history.pushState({}, '', path);
-  dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+  go(path);
   await settle(before, some);
 }
+const artists = e => all('a[href*="/artist/"]', e).map(words).filter((a, i, l) => l.indexOf(a) === i).join(', ');
 const key = (title, artist) => title + '|' + artist;
+const plain = a => a?.getAttribute('href').replace(/^\/intl-[a-z-]+/i, ''); // some languages have their own addresses
 function row(e, page) {
-  const link = e.querySelector('a[href^="/track/"]'), title = words(link) || words(e.querySelector('[data-encore-id="text"][dir="auto"]'));
+  const link = e.querySelector('a[href*="/track/"]'), title = words(link) || words(e.querySelector('[data-encore-id="text"][dir="auto"]'));
   if (!title) return null;
-  const artist = all('a[href^="/artist/"]', e).map(words).filter((a, i, l) => l.indexOf(a) === i).join(', ');
+  const artist = artists(e);
   const time = all('*', e).findLast(x => !x.children.length && /^\d+:\d\d(:\d\d)?$/.test(x.textContent.trim()));
-  return { title, sub: [artist, time?.textContent.trim()].filter(Boolean).join(' \u2022 '), key: key(title, artist), href: link?.getAttribute('href'), play: true, page, menu: true,
+  return { title, sub: [artist, time?.textContent.trim()].filter(Boolean).join(' \u2022 '), key: key(title, artist), href: plain(link), play: true, page, menu: true,
     at: +(e.closest('[aria-rowindex]')?.getAttribute('aria-rowindex') || 0) };
 }
 const KINDS = { playlist: 'Playlist', album: 'Album', artist: 'Artist', track: 'Song' };
@@ -64,14 +69,21 @@ function under(e) { // a card's second line, without the mark for explicit songs
 }
 function card(e, page) {
   const id = e.getAttribute('aria-labelledby').split(' ')[0], at = document.getElementById(id);
-  return thing(id, words(at), under(document.getElementById(id.replace('card-title', 'card-subtitle'))), page);
+  return song(thing(id, words(at), under(document.getElementById(id.replace('card-title', 'card-subtitle'))), page), e);
 }
+function listed(e, page) { // the same for a line of the new search page
+  const link = $('title', e)?.querySelector('a'), [, kind, code] = plain(link)?.match(/^\/(\w+)\/(\w+)/) || [];
+  const sub = all('[data-encore-id="listRowSubtitle"] > span > span', e).map(words).filter(t => t && t !== 'E').join(' \u2022 ');
+  return song(thing(`spotify:${kind}:${code}`, words(link), sub, page), e);
+}
+const song = (it, e) => it?.play ? { ...it, key: key(it.title, artists(e)), menu: !!$('more-button', e) } : it;
+const read = (e, page) => (e.matches(ROW) ? row : e.matches(LINE) ? listed : card)(e, page);
+const same = (a, b) => !!b && (a.card ? a.card === b.card : !b.card && a.key === b.key && (!a.at || a.at === b.at));
 function take(p, page) { // the songs, then the cards; each once
   const seen = new Set(p.items.map(i => i.at ? i.at + i.key : i.card || i.key));
   let n = 0;
   const add = i => { const k = i && (i.at ? i.at + i.key : i.card || i.key); if (i && !seen.has(k)) { seen.add(k); p.items.push(i); n++; } };
-  for (const e of all(ROW, main())) add(row(e, page));
-  for (const e of all(CARD, main())) add(card(e, page));
+  for (const kind of [ROW, LINE, CARD]) for (const e of all(kind, main())) add(read(e, page));
   return n;
 }
 function further(p, page) { // the page fills as it is scrolled
@@ -80,14 +92,14 @@ function further(p, page) { // the page fills as it is scrolled
   p.more = () => alone(async () => {
     if (shown() !== p) return true;
     if (!there(page)) { await visit(page); most = 20; } // back again: first past what is already in the list
-    all(ROW + ',' + CARD, main()).at(-1)?.scrollIntoView();
+    all(ANY, main()).at(-1)?.scrollIntoView();
     await sleep(500);
     dry = take(p, page) ? 0 : dry + 1;
     return dry < most;
   });
 }
 const open = (p, page, long = true) => alone(async () => {
-  const whole = () => /^\/(playlist|album|artist|collection)\b/.test(page) && $('play-button', $('action-bar-row') || main());
+  const whole = () => /^\/(playlist|album|artist|collection)\b/.test(page) && mainPlay();
   const top = () => { if (whole() && !p.items[0]?.whole) p.items.unshift({ title: 'Play all', sub: '', play: true, page, whole: true }); };
   await visit(page, () => { take(p, page); top(); p.early?.(); });
   const title = words($('entityTitle')) || (/^\/artist\//.test(page) && words(main().querySelector('h1')));
@@ -99,29 +111,64 @@ const open = (p, page, long = true) => alone(async () => {
 });
 
 // ---- playing ----
-async function find(it) { // the row or card on the page, scrolled to if need be
-  const get = () => it.card ? all(CARD, main()).find(e => e.getAttribute('aria-labelledby').includes(it.card)) : all(ROW, main()).find(e => { const r = row(e, it.page); return r && r.key === it.key && (!it.at || r.at === it.at); });
+async function find(it, still = () => true) { // the row or card on the page, scrolled to if need be
+  const get = () => all(ANY, main()).find(e => same(it, read(e, it.page)));
   let e = get();
-  for (let i = 0; i < 60 && !e; i++) {
+  for (let i = 0; i < 60 && !e && still(); i++) {
     const rows = all(ROW, main()), first = rows.length ? row(rows[0], '')?.at : 0;
     (it.at && it.at < first ? rows[0] : rows.at(-1))?.scrollIntoView();
     await sleep(250);
     e = get();
   }
-  if (!e) throw new Error('not on the page any more');
+  if (!e && still()) throw new Error('not on the page any more');
   return e;
 }
 const needAccount = () => { if (!signedIn()) throw Object.assign(new Error('no account'), { plain: 'Sign in to play. A free account works' }); };
-const start_ = it => alone(async () => {
-  needAccount();
-  await visit(it.page);
-  if (!wanted) return; // paused while the page opened
-  if (it.whole) return $('play-button', $('action-bar-row') || main()).click();
-  const e = await find(it);
-  if (!wanted) return;
-  (it.card ? $('play-button', e) : e.querySelector('button')).click();
-  kept.set('last', it.page);
-});
+const usable = b => !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+// The play button of a row or card: never the ones that open a menu or keep the song. Its place tells, because its name changes with the language.
+const playOf = e => [e.querySelector('button[data-testid="play-button"]'), $('media', e)?.querySelector('button'),
+  e.matches(ROW) && all('button', e).find(b => !b.dataset.testid && !b.hasAttribute('aria-checked') && !b.hasAttribute('aria-haspopup'))].find(usable) || null;
+const mainPlay = () => { const b = $('action-bar-row')?.querySelector('button[data-testid="play-button"]'); return usable(b) ? b : null; };
+async function inPlace(it, still) { // the button on its row or card. Some come only when the mouse is there
+  let e = await find(it, still);
+  for (let i = 0; e && still(); i++) {
+    const b = playOf(e);
+    if (b || i === (e.matches(CARD) ? 2 : 6)) return b;
+    if (!i) for (const n of ['pointerover', 'mouseover', 'mousemove']) e.dispatchEvent(new MouseEvent(n, { bubbles: true }));
+    await sleep(100);
+    e = all(ANY, main()).find(x => same(it, read(x, it.page)));
+  }
+}
+async function onItsPage(it, still) { // a song's own page always has the button
+  const page = it.href || (it.card || '').replace('spotify:', '/').replace(':', '/'), heading = () => words($('entityTitle')) || words(main().querySelector('h1'));
+  if (!page) return;
+  const before = there(page) ? '' : heading() || ' ';
+  if (before !== '') go(page);
+  for (let i = 0, off = 0; i < 80 && off < 15 && still(); i++) { // the old page can stay a moment, with its own button
+    if (heading() && (heading() === it.title || heading() !== before)) {
+      if (mainPlay()) return mainPlay();
+      if ($('action-bar-row')) off++; // it has come, but this song cannot be played
+    }
+    await sleep(100);
+  }
+}
+const start_ = it => {
+  const still = latest();
+  return alone(async () => {
+    if (!still()) return;
+    needAccount();
+    await visit(it.page);
+    if (!still()) return;
+    let b = it.whole ? mainPlay() : await inPlace(it, still).catch(log), from = it.page;
+    if (!b && !it.whole && still()) { log('no play button on ' + it.page.split('/')[1]); b = await onItsPage(it, still); from = location.pathname; }
+    if (!still()) return;
+    if (!b) throw Object.assign(new Error('nothing to press: ' + about()), { plain: 'Spotify can\'t play this one' });
+    if (shows(b) !== true) b.click(); // it would pause what plays already
+    // A search or Home would start with something else next time.
+    kept.set('last', /^\/(search|$)/.test(from) ? it.href || it.card?.replace('spotify:', '/').replace(':', '/') || from : from);
+    setTimeout(() => { if (still() && !playing()) log('pressed play, but nothing plays: ' + about()); }, 5000);
+  });
+};
 function slide(input, part) { // a slider of the page, moved the way React notices
   if (!input) return;
   input.step = 'any'; // the page's own steps are a tenth
@@ -130,16 +177,27 @@ function slide(input, part) { // a slider of the page, moved the way React notic
   for (const n of ['input', 'change']) input.dispatchEvent(new Event(n, { bubbles: true }));
 }
 const volumeBar = () => $('volume-bar')?.querySelector('input[type="range"]');
-const press = id => { const b = $(id); if (b && !b.disabled) b.click(); };
-const widget = () => $('now-playing-widget');
+const press = id => { const b = $(id); if (usable(b)) { b.click(); setTimeout(report, 600); } };
+const widget = () => document.querySelector('[data-testid^="now-playing-widget"]'); // its name ends in a version
 const position = () => seconds($('playback-position')?.textContent);
 const duration = () => { const t = $('playback-duration')?.textContent || ''; return t.trim().startsWith('-') ? position() + seconds(t) : seconds(t); };
-let moved = 0, stood = -1;
-function playing() {
-  const s = navigator.mediaSession.playbackState, at = position();
-  if (at !== stood) { stood = at; moved = Date.now(); }
-  return !!widget() && (s && s !== 'none' ? s === 'playing' : at > 0 && Date.now() - moved < 2500);
+// A play button shows what a press would do, so its picture is the best answer: true for pause, false for play. The
+// English name is only for when the pictures change one day; then come the browser's own media state and the running time.
+const PLAY = /^m(3 1\.713|7\.05 3\.606)/i, PAUSE = /^m(2\.7 1a|5\.7 3a)/i;
+function shows(b) {
+  const d = b?.querySelector('path')?.getAttribute('d') || '', name = b?.getAttribute('aria-label') || '';
+  return PAUSE.test(d) ? true : PLAY.test(d) ? false : /^pause\b/i.test(name) ? true : /^play\b/i.test(name) ? false : null;
 }
+const button = () => { const b = $('control-button-playpause'); return usable(b) ? b : null; };
+let moved = 0, stood = -1, stopped = 0;
+function playing() {
+  const s = navigator.mediaSession.playbackState, at = position(), is = button() && shows(button());
+  if (at !== stood) { moved = stood >= 0 ? Date.now() : 0; stood = at; }
+  if (is !== null) return is;
+  return (!!widget() || !!button()) && (s && s !== 'none' ? s === 'playing' : at > 0 && Date.now() - moved < 2500);
+}
+const about = () => [...new Set(all('[data-testid="now-playing-bar"] [data-testid]').map(e => e.dataset.testid + (e.disabled ? '(off)' : '')))].join(' ') + ', session ' + navigator.mediaSession.playbackState;
+const likeButton = () => widget()?.querySelector('button[aria-checked]:not([role="switch"])'); // the switch next to it is "not for me"
 const CHECK = { true: 1, mixed: 2 };
 
 // ---- a song's menu: the page's own, without what makes no sense here ----
@@ -176,12 +234,13 @@ const choose = (it, name, inner) => alone(async () => { // opened again, because
 service = {
   name: 'Spotify',
   async ready() {
-    const loaded = () => $('login-button') || $('user-widget-link') || main().querySelector(ROW + ',' + CARD);
+    const loaded = () => $('login-button') || $('user-widget-link') || main().querySelector(ANY);
     for (let i = 0; i < 300 && !loaded(); i++) await sleep(100);
     if (!loaded()) throw new Error('the page looks different');
     let was = '', at = 0;
     setInterval(() => { // the sound comes from outside the page's elements, so no event tells
       const s = service.now(), is = [s.playing, s.id, s.dur, s.liked, s.shuffle, s.repeat, service.volume()].join('|'), t = Date.now();
+      if (s.playing && !wanted && t - stopped < 10000) press('control-button-playpause'); // its sound came after the pause
       if (is !== was || (s.playing && t - at > 3000)) { was = is; at = t; report(); }
     }, 1000);
   },
@@ -189,23 +248,24 @@ service = {
   why: e => e?.plain || '',
   now() {
     const w = widget(), meta = navigator.mediaSession.metadata;
-    const title = w && (words($('context-item-link', w)) || meta?.title), artist = w && (all('a[href^="/artist/"]', w).map(words).filter((a, i, l) => l.indexOf(a) === i).join(', ') || meta?.artist);
-    const ad = !!w && !!$('control-button-skip-forward')?.disabled && !w.querySelector('a[href^="/artist/"]');
+    const title = w && (words($('context-item-link', w)) || meta?.title), artist = w && (artists(w) || meta?.artist);
+    const said = $('now-playing-bar')?.dataset.testadtype; // the page says itself whether this is an advert
+    const ad = !!w && (said ? said === 'ad-type-ad' : !!$('control-button-skip-forward')?.disabled && !artists(w));
     return { playing: playing(), ad, pos: position(), dur: duration(), id: title ? key(title, artist) : '', title, artist,
-      art: meta?.artwork?.at(-1)?.src || $('cover-art-image', w || document.createElement('i'))?.src || '',
-      liked: !!w?.querySelector('button[aria-checked="true"]'), shuffle: $('control-button-shuffle')?.getAttribute('aria-checked') === 'true',
+      art: meta?.artwork?.at(-1)?.src || w?.querySelector('img')?.src || '',
+      liked: likeButton()?.getAttribute('aria-checked') === 'true', shuffle: $('control-button-shuffle')?.getAttribute('aria-checked') === 'true',
       repeat: CHECK[$('control-button-repeat')?.getAttribute('aria-checked')] || 0, debug: 'session ' + navigator.mediaSession.playbackState };
   },
   isNow: i => i.now ?? (!!i.key && i.key === track),
   volume: () => { const v = volumeBar(); return v ? Math.round((v.value - (+v.min || 0)) / ((+v.max || 1) - (+v.min || 0)) * 100) : 0; },
   setVolume: v => slide(volumeBar(), v / 100),
-  toggle: () => widget() ? press('control-button-playpause') : service.resume(),
+  toggle: () => { if (!playing()) return commands.resume(); stop(); return service.pause(); },
   next: () => press('control-button-skip-forward'),
   prev: () => press('control-button-skip-back'),
   seekBy: s => slide($('playback-progressbar')?.querySelector('input[type="range"]'), Math.max(0, Math.min(1, (position() + s) / (duration() || 1)))),
   like() {
     if (!signedIn()) return told('Sign in to like songs');
-    const b = widget()?.querySelector('button[aria-checked]');
+    const b = likeButton();
     if (!b) return;
     if (b.getAttribute('aria-checked') === 'true') return told('Already in your library'); // pressing again would open a list
     b.click();
@@ -213,23 +273,27 @@ service = {
   },
   shuffle: () => press('control-button-shuffle'),
   repeat: () => press('control-button-repeat'),
-  pause: () => { if (playing()) press('control-button-playpause'); },
+  pause: () => { stopped = Date.now(); if (playing()) press('control-button-playpause'); },
   async resume() {
-    if (widget()) { if (!playing()) press('control-button-playpause'); return; }
+    const still = latest();
+    for (let i = 0; i < 15 && still() && widget() && !button(); i++) await sleep(100); // off for a moment while a song loads
+    if (!still()) return;
+    if (button()) { if (!playing()) press('control-button-playpause'); return; }
     needAccount();
     // Nothing yet: where the last song came from, or the first thing on Home.
     await alone(async () => {
       const last = kept.get('last');
       await visit(last || '/');
-      if (!wanted) return;
-      const b = (last && last !== '/' && $('play-button', $('action-bar-row') || main())) || $('play-button', main());
-      b?.click();
+      if (!still()) return;
+      const b = mainPlay() || all('button[data-testid="play-button"]', main()).find(usable);
+      if (!b) throw Object.assign(new Error('nothing to resume: ' + about()), { plain: 'Pick a song to play' });
+      if (shows(b) !== true) b.click();
     });
   },
   home: p => open(p, '/'),
   async library(p) {
     p.items.push({ title: 'Liked songs', sub: 'Songs you gave a like', open: '/collection/tracks' });
-    for (const e of all('[id^="listrow-title-spotify:"]')) { const i = thing(e.id, words(e), words(document.getElementById(e.id.replace('title', 'subtitle')))); if (i?.open) p.items.push(i); }
+    for (const e of all('[id^="listrow-title-spotify:"]')) if (!main().contains(e)) { const i = thing(e.id, words(e), words(document.getElementById(e.id.replace('title', 'subtitle')))); if (i?.open) p.items.push(i); }
   },
   async queue() {
     if (!signedIn()) return [];

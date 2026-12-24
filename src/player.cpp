@@ -748,7 +748,7 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
     CoTaskMemFree(local);
     CreateDirectoryW(g_data.c_str(), nullptr);
     g_log = _wfopen((g_selftest ? g_folder + (g_never_visible ? L"\\selftest-hidden.txt" : L"\\selftest.txt") : g_folder + L"\\player.log").c_str(), L"w");
-    say("Flamingo FM player 2.0, %ls%s", svc().name, g_selftest ? " self-test" : "");
+    say("Flamingo FM player 0.1.0, %ls%s", svc().name, g_selftest ? " self-test" : "");
 
     // Behind the game in every queue, and off the graphics card.
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);

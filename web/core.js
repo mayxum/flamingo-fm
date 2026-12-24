@@ -17,6 +17,11 @@ let service; // set by the service file
 // ---- what is playing ----
 let track = '', artFor = '';
 let wanted = false;   // our station is on: something should play
+let asks = 0;         // goes up with each start, resume and stop: work that waits checks that it is still the latest
+let starting = 0;     // the ask of a song that was chosen and is on its way
+let chosen = null;    // that song: a pause can come first, and then it is what goes on
+const latest = () => { const n = asks; return () => wanted && n === asks; };
+const stop = () => { wanted = false; asks++; starting = 0; };
 let volumeBack = 0;   // some pages forget the volume, so it is kept here
 let loud = null;      // the normal volume, while someone talks
 function report() {
@@ -153,7 +158,9 @@ function pick(i) { // the select button on a row
 }
 function start(it, p) {
   wanted = true;
-  Promise.resolve(service.start(it, p)).catch(e => { told(service.why?.(e) || 'That did not play'); log(e); });
+  const n = starting = ++asks;
+  chosen = [it, p];
+  Promise.resolve(service.start(it, p)).catch(e => { if (n === asks) told(service.why?.(e) || 'That did not play'); log(e); }).then(() => { if (starting === n) starting = 0; if (n === asks) chosen = null; });
 }
 function menu(i) { // i < 0: the song that plays
   const p = shown(), at = view;
@@ -192,8 +199,8 @@ const commands = {
   like: () => service.like(),
   shuffle: async () => { await service.shuffle(); setTimeout(requeue, 600); },
   repeat: () => service.repeat(),
-  resume: () => { wanted = true; return service.resume(); },
-  pause: () => { wanted = false; return service.pause(); },
+  resume: () => { wanted = true; if (starting) return; if (chosen) return start(...chosen); asks++; return service.resume(); }, // a chosen song goes first
+  pause: () => { stop(); return service.pause(); },
   duck: a => duck(a === '1'),
   search: (a, text) => { view = SEARCH; push(SEARCH, '', search(text), true); },
   view: a => show(+a),

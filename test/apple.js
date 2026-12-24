@@ -1,7 +1,7 @@
 // Runs web/core.js and web/apple.js in Node against a small stand-in for MusicKit.   node test/apple.js
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const FS = '\x1f', RS = '\x1e', out = [], did = [], asked = [], store = { 'flamingo-volume': '30' };
-let hear, bad = 0;
+let hear, bad = 0, late = true;
 const want = (ok, what) => { console.log(ok ? 'ok   ' : 'FAIL ', what); bad += !ok; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const song = (id, type = 'songs') => ({ id, type, attributes: { name: 'Song ' + id, artistName: 'Artist', durationInMillis: 201000, playParams: { id, ...(type !== 'songs' && { catalogId: 'c' + id }) } } });
@@ -21,7 +21,7 @@ const kit = { storefrontId: 'us', isAuthorized: false, isPlaying: false, volume:
   setQueue: async q => did.push(q), play: async () => { did.push('play'); kit.isPlaying = true; kit.nowPlayingItem = song('2'); fire('nowPlayingItemDidChange'); }, pause: () => { kit.isPlaying = false; },
   skipToNextItem: async () => { const e = new Error('x'); e.errorCode = 'SUBSCRIPTION_ERROR'; throw e; }, seekToTime: t => did.push(['seek', t]), playNext: async q => did.push(['next', q]), playLater() { } };
 const document = { readyState: 'complete', addEventListener() { } };
-const w = { document, location: { hostname: 'music.apple.com', pathname: '/us/new' }, setTimeout, console, MusicKit: { getInstance: () => kit },
+const w = { document, location: { hostname: 'music.apple.com', pathname: '/us/new' }, setTimeout, console, MusicKit: { getInstance: () => late ? undefined : kit },
   localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = String(v) }, chrome: { webview: { postMessage: m => out.push(m.split(FS)), addEventListener: (_, f) => hear = f } }, addEventListener() { } };
 w.window = w; w.top = w;
 vm.runInNewContext('(() => {' + ['core', 'apple'].map(f => fs.readFileSync(path.join(__dirname, '../web', f + '.js'), 'utf8')).join('\n') + '})();', w);
@@ -30,10 +30,24 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
 const names = () => page()?.items.map(i => i[0]).join();
 const state = () => out.filter(m => m[0] === 'state').at(-1);
 (async () => {
-  await wait(300);
+  // Asked while the page still loads: MusicKit comes later.
+  await tell('view', 0);
+  want(!out.some(m => m[0] === 'list' && m[7]), 'asked too early: no error');
+  await tell('play', 0); await tell('pause');
+  want(!out.some(m => m[0] === 'told'), 'nor for a pause');
+  late = false;
+  await wait(400);
+  want(names() === 'List p1,Song 1,Song 2', 'and the list comes when MusicKit is there');
   want(out.some(m => m[0] === 'ready' && m[1] === '0') && kit.volume === 0.3, 'ready, signed out, last time\'s volume');
   await tell('view', 0);
   want(names() === 'List p1,Song 1,Song 2' && page().items[1][1] === 'Artist \u2022 3:21', 'home without an account: the charts');
+  await tell('toggle');
+  want(did.at(-1) === 'play' && did[0].songs?.join() === '1,2' && state()?.[1] === '1', 'the play button with nothing open plays the charts');
+  await tell('toggle');
+  want(!kit.isPlaying && state()?.[1] === '0', 'and pauses');
+  kit.playbackState = 8; await tell('volume', 30);
+  want(state()?.[1] === '1', 'waiting for the network still counts as playing');
+  kit.playbackState = 0; kit.nowPlayingItem = null; did.length = 0;
   await tell('play', 0);
   want(names() === 'Play all,Shuffle play,Song 1,Song 2,Song 3' && page().head === 'List p1', 'a playlist opens, with its later part');
   await tell('play', 3);
@@ -49,6 +63,18 @@ const state = () => out.filter(m => m[0] === 'state').at(-1);
   want(out.some(m => m[0] === 'told' && m[1] === 'Sign in to like songs'), 'so does a like');
   await tell('next');
   want(out.some(m => m[0] === 'told' && /subscription/.test(m[1])), 'what needs a subscription says so');
+  answers['/v1/catalog/us/search'].results.songs.data.push({ id: 'x', type: 'songs', attributes: { name: 'Song x', artistName: 'Artist' } });
+  await tell('search', '', 'abc'); did.length = 0;
+  await tell('play', 1);
+  want(!did.length && out.some(m => m[0] === 'told' && /does not have/.test(m[1])), 'a song Apple does not have says so, and no other song plays');
+  answers['/v1/catalog/us/search'].results.songs.data.pop();
+  const set = kit.setQueue; kit.setQueue = async q => { await wait(300); did.push(q); };
+  await tell('search', '', 'abc'); did.length = 0;
+  hear({ data: ['play', 0].join(FS) }); await wait(50); await tell('pause');
+  want(did.length === 1 && !did.includes('play'), 'a pause while the song still loads is not lost');
+  await tell('resume'); await wait(300);
+  want(did.at(-1) === 'play', 'and going on plays that song');
+  kit.setQueue = set;
   await tell('search', '', 'abc');
   want(names() === 'Song 9,Artist,Songs,Albums,Artists,Playlists', 'search');
   await tell('menu', 0);

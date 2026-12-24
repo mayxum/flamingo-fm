@@ -2,12 +2,14 @@
 // page's own MusicKit, the way the page does. Without a subscription MusicKit
 // itself plays previews; nothing here changes that.
 if (location.hostname !== 'music.apple.com') return;
-let kit;
+let kit, here;
+const there = new Promise(r => here = r); // MusicKit is there: what is asked before that waits for it
 const store = () => kit.storefrontId || location.pathname.split('/')[1] || 'us';
-const catalog = path => `/v1/catalog/${store()}/${path}`;
-const get = async (path, params) => (await kit.api.music(path, params)).data;
+const catalog = path => () => `/v1/catalog/${store()}/${path}`; // the country is known once MusicKit is there
+const get = async (path, params) => { await there; return (await kit.api.music(typeof path === 'function' ? path() : path, params)).data; };
 const change = (path, method, body) => kit.api.music(path, {}, { fetchOptions: { method, ...(body && { body: JSON.stringify(body) }) } });
-const playing = () => !!kit.isPlaying;
+const STUCK = [6, 8, 9]; // seeking, waiting, stalled: it goes on by itself, so it counts as playing
+const playing = () => !!kit && (!!kit.isPlaying || STUCK.includes(kit.playbackState));
 const signedIn = () => !!kit?.isAuthorized;
 const KINDS = { songs: 'Song', albums: 'Album', playlists: 'Playlist', artists: 'Artist', stations: 'Station' };
 const minutes = ms => ms > 0 ? Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0') : '';
@@ -37,15 +39,15 @@ const mine = (title, path, sub) => ({ title, sub, goes: () => push(LIBRARY, titl
 
 async function browse(p, { type, id }) {
   const own = type.startsWith('library-'), kind = type.replace('library-', '');
-  const root = own ? '/v1/me/library/' + kind : catalog(kind);
+  const root = rest => own ? '/v1/me/library/' + kind + rest : catalog(kind + rest);
   if (kind === 'artists' && !own) {
-    const r = (await get(`${root}/${id}`, { views: 'top-songs,full-albums,singles' })).data[0];
+    const r = (await get(root('/' + id), { views: 'top-songs,full-albums,singles' })).data[0];
     p.head = r.attributes.name;
     for (const v of ['top-songs', 'full-albums', 'singles']) add(p, r.views?.[v]?.data);
     return p.items.length ? '' : 'Nothing here';
   }
-  if (kind === 'artists') return listOf(p, `${root}/${id}/albums`, { limit: 100 });
-  const d = await get(`${root}/${id}/tracks`, { limit: 100 });
+  if (kind === 'artists') return listOf(p, root(`/${id}/albums`), { limit: 100 });
+  const d = await get(root(`/${id}/tracks`), { limit: 100 });
   const all = { [kind.slice(0, -1)]: id };
   if (d.data?.length) {
     p.items.push({ title: 'Play all', sub: '', all });
@@ -74,11 +76,18 @@ async function lookUpLike(id) { // asked once a song
 const nowId = () => { const n = kit.nowPlayingItem; return n ? String(n.attributes?.playParams?.catalogId || n.id || '') : ''; };
 const from = m => ({ title: m.attributes?.name || m.title, sub: m.attributes?.artistName || m.artistName, catalog: m.attributes?.playParams?.catalogId || m.id, id: m.id, type: 'songs', menu: true });
 
+async function begin(still) { // not if it was paused, or something else chosen, while the songs loaded
+  if (!still()) return;
+  await kit.play();
+  if (!wanted) await kit.pause();
+}
+
 service = {
   name: 'Apple Music',
   async ready() {
     for (let i = 0; i < 300 && !kit; i++) { try { kit = window.MusicKit?.getInstance?.(); } catch { } if (!kit) await sleep(100); }
     if (!kit) throw new Error('MusicKit is not there');
+    here();
     for (const e of ['playbackStateDidChange', 'nowPlayingItemDidChange', 'queueItemsDidChange', 'shuffleModeDidChange', 'repeatModeDidChange'])
       kit.addEventListener(e, () => setTimeout(report, 60));
     kit.addEventListener('authorizationStatusDidChange', () => send('ready', signedIn() ? 1 : 0));
@@ -87,7 +96,7 @@ service = {
   },
   signedIn,
   signIn: () => signedIn() || kit.authorize(),
-  why: e => /subscription|CONTENT_RESTRICTED|AUTHORIZATION|ACCESS_DENIED/i.test(String(e?.errorCode || e?.name || e?.message)) ? 'This needs an Apple Music subscription' : '',
+  why: e => e?.plain || (/subscription|CONTENT_RESTRICTED|AUTHORIZATION|ACCESS_DENIED/i.test(String(e?.errorCode || e?.name || e?.message)) ? 'This needs an Apple Music subscription' : ''),
   now() {
     if (!kit) return null;
     const n = kit.nowPlayingItem, a = n?.attributes || {}, id = nowId();
@@ -102,9 +111,9 @@ service = {
   isNow: i => i.now ?? (!!i.catalog && String(i.catalog) === track),
   volume: () => Math.round((kit?.volume ?? 1) * 100),
   setVolume: v => { if (kit) kit.volume = v / 100; },
-  toggle: () => playing() ? kit.pause() : service.resume(),
-  next: () => kit.skipToNextItem(),
-  prev: () => kit.currentPlaybackTime > 4 ? kit.seekToTime(0) : kit.skipToPreviousItem(),
+  toggle: () => { if (!playing()) return commands.resume(); stop(); return kit.pause(); },
+  next: () => kit?.skipToNextItem(),
+  prev: () => kit?.currentPlaybackTime > 4 ? kit.seekToTime(0) : kit?.skipToPreviousItem(),
   seekBy: s => kit.seekToTime(Math.max(0, Math.min(kit.currentPlaybackTime + s, (kit.currentPlaybackDuration || 1e9) - 1))),
   async like() {
     const id = nowId();
@@ -117,15 +126,18 @@ service = {
   },
   shuffle: () => { kit.shuffleMode = kit.shuffleMode === 1 ? 0 : 1; },
   repeat: () => { kit.repeatMode = REPEAT[(REPEAT.indexOf(kit.repeatMode) + 1) % 3]; },
-  pause: () => kit.pause(),
+  pause: () => kit?.pause(),
   async resume() {
-    if (kit.nowPlayingItem) return playing() ? undefined : kit.play();
+    const still = latest();
+    await there;
+    if (!still()) return; // paused while MusicKit still came
+    if (kit.nowPlayingItem) return playing() ? undefined : begin(still);
     const last = kept.get('last');
-    if (last) { try { await kit.setQueue({ song: last }); if (wanted) await kit.play(); return; } catch (e) { log(e); } }
+    if (last) { try { await kit.setQueue({ song: last }); return await begin(still); } catch (e) { log(e); } }
     const top = (await get(catalog('charts'), { types: 'songs', limit: 25 })).results.songs?.[0]?.data || [];
-    if (!top.length || !wanted) return;
+    if (!top.length || !still()) return;
     await kit.setQueue({ songs: top.map(s => s.id) });
-    await kit.play();
+    await begin(still);
   },
   async home(p) {
     if (signedIn()) {
@@ -143,7 +155,7 @@ service = {
     add(p, d.data);
     more(p, d.next);
   },
-  queue: () => (kit.queue?.items || []).slice(0, MOST).map((m, n) => ({ ...from(m), index: n, now: n === kit.queue.position })),
+  queue: () => (kit?.queue?.items || []).slice(0, MOST).map((m, n) => ({ ...from(m), index: n, now: n === kit.queue.position })),
   async results(p, term, only) {
     const kinds = only || 'songs,albums,artists,playlists';
     const r = (await get(catalog('search'), { term, types: kinds, limit: 25 })).results || {};
@@ -153,17 +165,21 @@ service = {
   },
   browse,
   async start(it, p) {
+    const still = latest();
+    await there;
+    if (!still()) return;
     if (it.index !== undefined) return kit.changeToMediaAtIndex(it.index);
     if (it.shuffled) { kit.shuffleMode = 1; await kit.setQueue(it.all); }
     else if (it.all) { if (!it.at) kit.shuffleMode = 0; await kit.setQueue({ ...it.all, ...(it.at && { startWith: it.at }) }); }
     else if (it.type === 'stations') await kit.setQueue({ station: it.id });
     else { // a song among others: the songs after it follow
       const songs = (p?.items || [it]).filter(i => i.type?.endsWith('songs') && i.can !== false), at = songs.indexOf(it);
-      await kit.setQueue({ songs: songs.slice(Math.max(0, at)).map(i => i.play) });
+      if (at < 0) throw Object.assign(new Error('not playable'), { plain: 'Apple Music does not have this song here' });
+      await kit.setQueue({ songs: songs.slice(at).map(i => i.play) });
     }
-    await kit.play();
+    await begin(still);
   },
-  nowItem: () => kit.nowPlayingItem && from(kit.nowPlayingItem),
+  nowItem: () => kit?.nowPlayingItem && from(kit.nowPlayingItem),
   offers(it) {
     const kind = it.type.replace('library-', '').slice(0, -1), what = { [kind]: kind === 'song' ? it.catalog : it.id }, out = [];
     out.push({ title: 'Play next', goes: () => act(() => kit.playNext(what), 'Plays next') }, { title: 'Add to queue', goes: () => act(() => kit.playLater(what), 'Added to the queue') });
