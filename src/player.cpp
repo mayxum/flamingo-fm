@@ -43,7 +43,7 @@ static const Service SERVICE[SERVICES] = {
     {L"youtube", L"YouTube Music", L"https://music.youtube.com/", L"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F",
         {L".youtube.com", L".google.com", L"accounts.google."}},
     {L"spotify", L"Spotify", L"https://open.spotify.com/", L"https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
-        {L".spotify.com", L"accounts.google.", L"appleid.apple.com", L".facebook.com"}}, // Spotify's own other ways to sign in
+        {L".spotify.com", L"accounts.google.", L"accounts.youtube.com", L"appleid.apple.com", L".facebook.com"}}, // Spotify's own other ways to sign in. Google's goes past accounts.youtube.com
     {L"apple", L"Apple Music", L"https://music.apple.com/", nullptr, {L".apple.com"}}, // signs in on its own page
 };
 static int g_service = SV_YOUTUBE;
