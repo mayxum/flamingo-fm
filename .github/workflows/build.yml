@@ -4,30 +4,33 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  create:
 permissions:
   contents: read
 jobs:
   test:
+    # A release/v<version>-beta.<n> branch requests a tested prerelease.
+    if: github.event_name != 'create' || (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/v'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -qy g++-mingw-w64-x86-64 zip wine wine64 xvfb xauth
-      - name: The page scripts
+      - name: Test web integrations
         run: |
           npm ci --prefix test --ignore-scripts --no-audit --no-fund
           for t in test/*.js; do echo "== $t"; node "$t" || exit 1; done
       - run: sh tools/build.sh
-      - name: The plugin in a stand-in game
+      - name: Test native integration with the simulated game host
         run: sh test/run.sh
-  build: # what goes into the download is made here, away from the tests and their packages
+  build:
     needs: test
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write      # makes the release for a version tag
-      id-token: write      # signs where the download was built
-      attestations: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -qy g++-mingw-w64-x86-64 zip
       - run: sh tools/build.sh zip
       - uses: actions/upload-artifact@v4
@@ -36,11 +39,67 @@ jobs:
           path: |
             out/FlamingoFM.zip
             out/SHA256SUMS.txt
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@v2
+  release:
+    needs: build
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'create' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release target
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            tag="${GITHUB_REF#refs/heads/release/}"
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+            # Only publish betas from a commit already on the default branch.
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              echo "Tag $tag already exists; refusing to overwrite it."
+              exit 1
+            fi
+            echo 'beta=true' >> "$GITHUB_OUTPUT"
+          else
+            tag="${GITHUB_REF#refs/tags/}"
+            echo 'beta=false' >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: FlamingoFM
+          path: out
+      - name: Verify packaged checksum
+        working-directory: out
+        run: sha256sum -c SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v2
         with:
           subject-path: out/FlamingoFM.zip
-      - if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish beta or prepare tagged release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/FlamingoFM.zip out/SHA256SUMS.txt --draft --title "Flamingo FM $GITHUB_REF_NAME" --generate-notes
+          TAG: ${{ steps.version.outputs.tag }}
+          BETA: ${{ steps.version.outputs.beta }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="docs/releases/$TAG.md"
+          options=(--title "Flamingo FM $TAG")
+          if [[ -f "$notes" ]]; then
+            options+=(--notes-file "$notes")
+          else
+            options+=(--generate-notes)
+          fi
+          if [[ "$BETA" == true ]]; then
+            options+=(--target "$GITHUB_SHA" --prerelease --latest=false)
+          else
+            options+=(--verify-tag --draft)
+          fi
+          gh release create "$TAG" out/FlamingoFM.zip out/SHA256SUMS.txt "${options[@]}"
