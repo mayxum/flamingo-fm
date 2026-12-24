@@ -6,6 +6,10 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 > **Apple Music is in beta:** full playback with a subscription has not been tested yet. YouTube Music and Spotify have been tested in-game on LARP.
 
+## See it in action
+
+[![Watch the Flamingo FM demo on YouTube](https://i.ytimg.com/vi/_u2lapzKG8w/hqdefault.jpg)](https://youtu.be/_u2lapzKG8w)
+
 ## Features
 
 - A dedicated station on the radio wheel, without replacing the original stations.
