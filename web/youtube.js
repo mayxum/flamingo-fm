@@ -123,6 +123,7 @@ function play(endpoint) {
   if (w && !w.playlistId) w.playlistId = 'RDAMVM' + w.videoId; // a lone song goes on with its radio
   wanted = true;
   go(e);
+  setTimeout(() => { const r = player()?.getPlayerResponse?.(); log('PROBE ' + [player()?.getPlayerState?.(), r?.playabilityStatus?.status, r?.playabilityStatus?.reason, video()?.error?.code, !!stillThere()].join(' / ')); }, 12000);
 }
 
 // ---- a row's menu ----
