@@ -17,7 +17,7 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 ## Compatibility and testing
 
-Flamingo FM targets LARP and VODKA installations with ViceHook. LARP 0.8.1 is the primary target, and this version has been tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
+Flamingo FM is made for LARP with ViceHook and has been tested in-game on LARP 0.8.1.
 
 | Service | Testing status |
 | --- | --- |
@@ -25,7 +25,7 @@ Flamingo FM targets LARP and VODKA installations with ViceHook. LARP 0.8.1 is th
 | Spotify | Tested in-game on LARP with a free account. Premium has not been tested. |
 | Apple Music (beta) | Browsing, search and previews tested outside the game. Full playback with a subscription still needs testing. |
 
-I don't have an Apple Music subscription, so I would especially appreciate help testing full playback. If you use Spotify Premium, VODKA or a different GPU or controller, your feedback is welcome too. Please [open an issue](https://github.com/mayxum/flamingo-fm/issues/new/choose) if you run into a problem.
+I don't have an Apple Music subscription, so I would especially appreciate help testing full playback. If you use Spotify Premium or a different GPU or controller, your feedback is welcome too. Please [open an issue](https://github.com/mayxum/flamingo-fm/issues/new/choose) if you run into a problem.
 
 ## Installation
 
@@ -33,14 +33,12 @@ I don't have an Apple Music subscription, so I would especially appreciate help 
 
 - Windows 10 or 11 with Microsoft Edge WebView2 Runtime.
 - GTA VI game version 1.0.2.1.
-- LARP or VODKA with ViceHook installed in its `mods` folder.
+- LARP with ViceHook installed in its `mods` folder.
 
 ### Setup
 
 1. Close the game. If you have the older `YouTubeMusic.asi` mod installed, remove it from `mods` to avoid conflicts.
-2. Download `FlamingoFM.zip` from [Releases](https://github.com/mayxum/flamingo-fm/releases) and extract its contents into your runtime's `mods` folder. For development builds, see [GitHub Actions](https://github.com/mayxum/flamingo-fm/actions).
-   - **LARP:** the `mods` folder next to the launcher.
-   - **VODKA:** `%LOCALAPPDATA%\VODKA\mods`.
+2. Download `FlamingoFM.zip` from [Releases](https://github.com/mayxum/flamingo-fm/releases) and extract its contents into LARP's `mods` folder, next to the launcher. For development builds, see [GitHub Actions](https://github.com/mayxum/flamingo-fm/actions).
 3. Check that your `mods` folder contains the following:
 
 ```text
@@ -55,7 +53,7 @@ mods/
 
 4. Launch the game and press **F3** or **R1/RB + D-pad Down** to open the music player. Select your preferred service.
 
-If Flamingo FM does not load on LARP, check that ViceHook is configured as the plugin host. Add the following setting under your existing `[overrides]` section in `lmb.toml` if it is not already present:
+If Flamingo FM does not load, check that ViceHook is configured as the plugin host. Add the following setting under your existing `[overrides]` section in `lmb.toml` if it is not already present:
 
 ```toml
 LARP_PLUGIN_HOST = "ViceHook.dll"
@@ -133,7 +131,7 @@ You can also compare the ZIP's SHA-256 checksum with `SHA256SUMS.txt` included i
 
 ## Troubleshooting and bug reports
 
-Before opening an issue, try reproducing the problem with other mods disabled. Include your runtime version, music service, steps to reproduce and relevant log entries:
+Before opening an issue, try reproducing the problem with other mods disabled. Include your LARP version, music service, steps to reproduce and relevant log entries:
 
 - `mods\ViceLogs\ViceHook_*.log` (the newest file; look for `FlamingoFM`).
 - `mods\FlamingoFM\player.log`.
