@@ -119,7 +119,14 @@ static void go(const wchar_t *where) { if (g_view) g_view->Navigate(where); }
 static void layout();
 static void open_service();
 
-static void set_visible() { if (g_controller) g_controller->put_IsVisible(g_signing_in || (!g_sounded && !g_never_visible)); }
+// Spotify's page fills its lists only while it counts as visible, so it does for a while after each request for one.
+static bool g_reading;
+static void set_visible() { if (g_controller) g_controller->put_IsVisible(g_signing_in || g_reading || (!g_sounded && !g_never_visible)); }
+static void read_page() {
+    if (g_service != SV_SPOTIFY) return;
+    SetTimer(g_window, 5, 30000, nullptr);
+    if (!g_reading) { g_reading = true; set_visible(); }
+}
 
 static void show_window(bool on) {
     g_signing_in = on;
@@ -180,6 +187,7 @@ static void take_commands() {
         c.text[127] = 0;
         InterlockedIncrement(&g_shared->cmd_tail);
         std::wstring arg = std::to_wstring(c.arg);
+        if (c.type == CMD_VIEW || c.type == CMD_SEARCH || c.type == CMD_PLAY || c.type == CMD_MENU || c.type == CMD_RESUME) read_page();
         switch (c.type) {
             case CMD_TOGGLE: to_page(L"toggle"); break;
             case CMD_NEXT: to_page(L"next"); break;
@@ -506,6 +514,8 @@ static void layout() {
     SendMessageW(g_list, CB_SETCURSEL, g_service, 0);
     MoveWindow(g_list, x - px(174), px(14), px(162), px(200), TRUE);
     RECT page = {0, px(STRIP), r.right, r.bottom};
+    // Unseen, the page is tall, so that more of a long list is there at once.
+    if (!g_signing_in && g_service == SV_SPOTIFY) page.bottom = page.top + px(2400);
     if (g_controller && r.bottom > page.top) g_controller->put_Bounds(page);
     InvalidateRect(g_window, nullptr, TRUE);
 }
@@ -559,6 +569,7 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == 3) { to_page(L"report"); return 0; } // self-test
             KillTimer(w, wp);
+            if (wp == 5) { g_reading = false; set_visible(); }
             if (wp == 4) { g_sounded = true; set_visible(); say("sound works, page hidden"); }
             if (wp == 1) PostQuitMessage(0);
             if (wp == 2 && g_view && !g_ready) go(svc().home);

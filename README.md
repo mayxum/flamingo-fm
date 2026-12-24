@@ -8,8 +8,8 @@ Your own music as a station on GTA VI's radio, with a player over the game that 
 | --- | --- |
 | Station, panel, controller | The YouTube Music version this grew out of works in the game. The three-service version passes its tests, but has not been in the game yet |
 | YouTube Music | Moved over, tests pass |
-| Spotify | Being written |
-| Apple Music | Beta. Written from Apple's documentation. **Needs a tester with a subscription** |
+| Spotify | Browsing and search work on the real site. Playing with an account is not tested yet |
+| Apple Music | Beta. Browsing, search and previews work on the real site. **Needs a tester with a subscription** |
 
 Flamingo FM is an unofficial fan project. It is not affiliated with or approved by Google, YouTube, Spotify, Apple, Rockstar Games or Take-Two. It contains no game files and no music.
 
@@ -23,13 +23,13 @@ Flamingo FM is an unofficial fan project. It is not affiliated with or approved 
 
 ## Do I have to sign in?
 
-No. You can browse and play without an account, as far as each website allows it:
+No. You can look around without an account, and play as far as each website allows it:
 
 | | Without an account | Signed in |
 | --- | --- | --- |
 | YouTube Music | Full songs, with ads | Your library, likes and playlists |
-| Spotify | Previews, as far as Spotify offers them | Full songs. Free accounts have ads |
-| Apple Music | Previews | Full songs, with a subscription |
+| Spotify | Browse and search. Spotify plays nothing without an account | Full songs. A free account is enough, with ads |
+| Apple Music | Browse, search and previews of up to 90 seconds | Full songs, with a subscription |
 
 Flamingo FM does not go around ads, subscriptions or copy protection.
 

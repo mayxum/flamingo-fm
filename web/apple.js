@@ -96,7 +96,7 @@ service = {
     return { playing: playing(), pos: kit.currentPlaybackTime, dur, id, title: a.name || n?.title, artist: a.artistName || n?.artistName,
       art: (a.artwork?.url || n?.artworkURL || '').replace('{w}', 160).replace('{h}', 160).replace('{c}', 'bb').replace('{f}', 'jpg'),
       liked: liked.on, shuffle: kit.shuffleMode === 1, repeat: Math.max(0, REPEAT.indexOf(kit.repeatMode)),
-      preview: !!n && (!!kit.previewOnly || (dur > 0 && dur <= 31 && a.durationInMillis > 45000)), debug: 'state ' + kit.playbackState };
+      preview: !!n && dur > 0 && dur * 1000 < a.durationInMillis - 5000, debug: 'state ' + kit.playbackState };
   },
   remember: id => kept.set('last', id),
   isNow: i => i.now ?? (!!i.catalog && String(i.catalog) === track),

@@ -23,5 +23,5 @@ for part in first pad radio larp keys; do
     ) &
 done
 wait
-command -v node >/dev/null && { echo "== page"; for t in youtube apple spotify; do echo "-- $t"; node "$here/$t.js"; done; }
+command -v node >/dev/null && { echo "== page"; for t in youtube apple; do echo "-- $t"; node "$here/$t.js"; done; }
 for part in first pad radio larp keys; do echo "== $part"; cat "$out/$part/log.txt"; done

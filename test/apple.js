@@ -15,7 +15,7 @@ const answers = {
   '/v1/me/ratings/songs/2': { data: [{ attributes: { value: 1 } }] },
 };
 const events = {}, fire = n => (events[n] || []).forEach(f => f());
-const kit = { storefrontId: 'us', isAuthorized: false, isPlaying: false, volume: 1, shuffleMode: 0, repeatMode: 0, currentPlaybackTime: 3, currentPlaybackDuration: 201, previewOnly: true, nowPlayingItem: null, queue: { items: [], position: -1 },
+const kit = { storefrontId: 'us', isAuthorized: false, isPlaying: false, volume: 1, shuffleMode: 0, repeatMode: 0, currentPlaybackTime: 3, currentPlaybackDuration: 90, nowPlayingItem: null, queue: { items: [], position: -1 },
   api: { music: async (p, q, o) => { asked.push([p, q, o?.fetchOptions]); if (!answers[p] && !o) throw new Error('no ' + p); return { data: answers[p] }; } },
   addEventListener: (n, f) => (events[n] ||= []).push(f),
   setQueue: async q => did.push(q), play: async () => { did.push('play'); kit.isPlaying = true; kit.nowPlayingItem = song('2'); fire('nowPlayingItemDidChange'); }, pause: () => { kit.isPlaying = false; },
@@ -55,7 +55,7 @@ const state = () => out.filter(m => m[0] === 'state').at(-1);
   want(names() === 'Play next,Add to queue,Go to artist,Go to album', 'its menu, signed out');
   await tell('play', 0);
   want(did.at(-1)[1].song === '9' && page().depth === '0', 'play next, and back');
-  kit.isAuthorized = true; kit.previewOnly = false; out.length = 0; fire('authorizationStatusDidChange'); await wait(100);
+  kit.isAuthorized = true; kit.currentPlaybackDuration = 201; out.length = 0; fire('authorizationStatusDidChange'); await wait(100);
   want(out.some(m => m[0] === 'ready' && m[1] === '1'), 'signing in is seen');
   await tell('view', 1);
   want(names() === 'Songs,Albums,Artists,Recently played,List l1', 'library');

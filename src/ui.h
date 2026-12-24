@@ -18,7 +18,7 @@ enum Look { PLAIN, ROUND, MIRRORED };
 struct Theme { const wchar_t *name, *about; uint32_t accent, head; Look look; };
 static const Theme THEMES[SERVICES] = {
     {L"YouTube Music", L"Plays with or without an account", 0xFF2A3F, 0x2C1B22, PLAIN},
-    {L"Spotify", L"Sign in for full songs. Free accounts work", 0x1ED760, 0x15281D, ROUND},
+    {L"Spotify", L"Look around, or sign in to play. Free works", 0x1ED760, 0x15281D, ROUND},
     {L"Apple Music", L"Beta. Full songs need a subscription", 0xFF4E6B, 0x30202B, MIRRORED},
 };
 
