@@ -26,7 +26,10 @@ int wmain(int, wchar_t **a) {
             if (k.type == CMD_SHUFFLE) t.shuffle ^= 1;
             if (k.type == CMD_REPEAT) t.repeat = (t.repeat + 1) % 3;
             if (k.type == CMD_VOLUME) t.volume = k.arg;
-            if (k.type == CMD_NEXT || (k.type == CMD_DUCK && !k.arg)) swprintf(t.title, 96, L"Song %u", ++t.track_gen);
+            if (GetFileAttributesW(L"slow") != INVALID_FILE_ATTRIBUTES && (k.type == CMD_NEXT || k.type == CMD_DUCK)) { // a skip: its name is known, the song still loads. Speech starts: an ad plays. Speech ends: the song
+                if (k.type == CMD_NEXT) { swprintf(t.title, 96, L"Song %u", ++t.track_gen); t.flags = (t.flags & ~F_PLAYING) | F_COMING; t.dur = 0; }
+                else { t.flags = (t.flags & ~(F_COMING | F_AD)) | F_PLAYING | (k.arg ? F_AD : 0); t.dur = 200; }
+            } else if (k.type == CMD_NEXT || (k.type == CMD_DUCK && !k.arg)) swprintf(t.title, 96, L"Song %u", ++t.track_gen);
             if (k.type == CMD_TOGGLE) t.flags ^= F_PLAYING;
             if (k.type == CMD_RESUME && GetFileAttributesW(L"loading") == INVALID_FILE_ATTRIBUTES) t.flags |= F_PLAYING;
             if (k.type == CMD_PAUSE) t.flags &= ~F_PLAYING;

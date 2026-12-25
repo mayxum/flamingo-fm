@@ -46,7 +46,7 @@ static void report(const BYTE *d, DWORD size) { // as at vodka.exe+0x1244fdd
     if (GetOverlappedResultEx(pipe_in, &ov, &n, 500, FALSE)) got_n = n;
     CloseHandle(ov.hEvent);
 }
-enum { UP = 0, RIGHT = 2, DOWN = 4, LEFT = 6, NONE = 8, SQ = 0x10, X_ = 0x20, O = 0x40, TR = 0x80, L1 = 0x100, R1 = 0x200, R2 = 0x800, OPT = 0x2000 };
+enum { UP = 0, RIGHT = 2, DOWN = 4, LEFT = 6, NONE = 8, SQ = 0x10, X_ = 0x20, O = 0x40, TR = 0x80, L1 = 0x100, R1 = 0x200, R2 = 0x800, OPT = 0x2000, R3 = 0x8000 };
 static int game_sees; // the buttons left in the report
 static void hold(int hat, int b = 0, int n = 4) { BYTE d[64] = {1, 10, 20, 30, 40}; for (int i = 7; i < 64; i++) d[i] = (BYTE)i; d[5] = (BYTE)(hat | (b & 0xF0)); d[6] = (BYTE)(b >> 8); report(d, 64); game_sees = got[5] | got[6] << 8; for (int i = 0; i < 64; i++) if (i != 5 && i != 6 && got[i] != d[i]) want(false, "the rest of the report is untouched"); ticks(n); }
 static void tap(int hat, int b = 0) { hold(hat, b); hold(NONE); }
@@ -178,6 +178,8 @@ int main(int, char **argv) {
     tap(DOWN); tap(NONE, X_); tap(NONE, OPT); ticks(10); tap(NONE, O); ticks(10); tap(NONE, X_); sent("9 1 # ;17 1 # ;18 0 # ;9 1 # ;", "back stands on the same song"); want(height() == 776, "still open");
     hold(DOWN); for (int i = 0; i < 40; i++) hold(DOWN, 0, 9); hold(NONE); commands(); tap(NONE, X_); { ticks(5); std::string g = commands(); const int row = atoi(g.c_str() + 2); want(row > 60 && row < 400, "a long list: faster the longer it is held"); }
     hold(UP); for (int i = 0; i < 70; i++) hold(UP, 0, 9); hold(NONE); commands(); tap(NONE, X_); sent("9 0 # ;", "held up: it stops at the first");
+    for (int i = 0; i < 12; i++) tap(DOWN); hold(NONE, R3); want(game_sees == NONE, "R3 hidden"); hold(NONE); commands(); tap(RIGHT); tap(LEFT); sent("5 60 # ;5 55 # ;", "R3 deep in a list: straight to the volume");
+    tap(NONE, R3); tap(NONE, X_); sent("9 12 # ;", "R3 again: back on the same song"); tap(NONE, R3); for (int i = 0; i < 3; i++) tap(DOWN); tap(NONE, X_); sent("9 12 # ;", "and so with d-pad down"); tap(NONE, R3); tap(DOWN); tap(DOWN); tap(NONE, R3); tap(RIGHT); sent("5 60 # ;", "from the buttons to the volume"); tap(NONE, R3); hold(UP); for (int i = 0; i < 20; i++) hold(UP, 0, 9); hold(NONE); commands();
     tap(NONE, O); ticks(10); commands(); tap(NONE, X_); sent("9 3 # ;", "back at the playlists, on the one that was open"); ticks(5); tap(NONE, O); ticks(10); commands(); any_list = false; tap(NONE, L1); commands();
     tap(NONE, R1); tap(NONE, L1); tap(NONE, L1); ticks(5); sent("8 1 0 ;8 0 0 ;8 3 0 ;", "R1, L1, L1: tabs, wrapping round to Search");
     tap(NONE, X_); tap(NONE, X_); tap(RIGHT); tap(NONE, X_); tap(NONE, TR); tap(UP); tap(NONE, X_); tap(NONE, X_); tap(NONE, SQ); hold(NONE, OPT); want(game_sees == NONE, "options hidden while typing"); hold(NONE);
@@ -204,7 +206,13 @@ int main(int, char **argv) {
     { FILE *f = fopen("FlamingoFM/loading", "w"); fclose(f); } menu_app[0x3A] = 2; slow(500); menu_app[0x3A] = 0; slow(500); sent("13 0 0 ;12 0 0 ;", "again, but the song takes a while"); menu_app[0x3A] = 2; slow(500); sent("13 0 0 ;", "pause menu before the song has started: it does not start in there"); DeleteFileW(L"FlamingoFM/loading"); menu_app[0x3A] = 0; slow(500); sent("12 0 0 ;", "and plays after it");
     hold(NONE, R1); hold(RIGHT, R1); want(game_sees == (NONE | R1), "R1 + d-pad right: the game keeps R1 only"); hold(NONE, R1); hold(LEFT, R1); hold(NONE); sent("2 0 0 ;3 0 0 ;", "it skips, and left goes back"); want(!height() || height() == 92, "no panel");
     slow(4500); want(!height(), "the card is gone"); g_index = 5; slow(300); g_index = 22; slow(400); want(!height(), "tuning in again shows no card: the game shows the song itself"); sent("13 0 0 ;12 0 0 ;", "pauses and plays");
-    g_wheel = 1; slow(300); want(height() == 152, "radio wheel: our buttons under it"); hold(LEFT, SQ); want(game_sees == LEFT, "square hidden, d-pad left stays"); hold(LEFT); hold(LEFT, O); hold(LEFT); sent("3 0 0 ;2 0 0 ;", "square, circle: previous, next"); slow(200); want(song() == "Song 4/Band", "the next song's name");
+    { FILE *f = fopen("FlamingoFM/slow", "w"); fclose(f); } hold(NONE, R1); hold(RIGHT, R1); hold(NONE); slow(300); want(height() == 92, "a skip: the card is there while the song still loads"); slow(4600); want(!height(), "and goes, though it still loads");
+    g_speech = 1; slow(300); want(!height(), "an ad comes first: no card for it"); g_speech = 0; slow(1100); want(height() == 92, "the song after it: its card"); slow(4600); want(!height(), "gone"); DeleteFileW(L"FlamingoFM/slow"); hold(NONE, R1); hold(LEFT, R1); hold(NONE); commands();
+    puts("-- the wheel with weapons and items: the game says it is open too");
+    hold(NONE, L1); hold(NONE, L1); g_wheel = 1; hold(NONE, L1, 20); want(!height(), "L1's wheel: nothing of ours"); hold(NONE, L1 | SQ); want(game_sees == (NONE | L1 | SQ), "square heals"); hold(NONE, L1); hold(NONE, L1 | TR); want(game_sees == (NONE | L1 | TR), "triangle is the game's"); hold(NONE, L1); hold(UP, L1 | O); want(game_sees == (UP | L1 | O), "circle and the d-pad too"); hold(NONE, L1); sent("", "and the music goes on as it was"); want(!height(), "no panel either");
+    hold(NONE, 0, 20); hold(NONE, SQ); want(game_sees == (NONE | SQ), "still so while that wheel closes"); hold(NONE); g_wheel = 0; slow(300); sent("", "nothing for the music");
+    hold(NONE, L1); hold(NONE); hold(LEFT, 0, 20); g_wheel = 1; hold(LEFT, 0, 20); hold(LEFT, L1, 20); want(height() == 152, "L1 inside the radio wheel changes the station: our buttons stay"); hold(LEFT, SQ); hold(LEFT); sent("3 0 0 ;", "and work"); g_wheel = 0; hold(NONE); slow(300);
+    g_wheel = 1; slow(300); want(height() == 152, "radio wheel: our buttons under it"); hold(LEFT, SQ); want(game_sees == LEFT, "square hidden, d-pad left stays"); hold(LEFT); hold(LEFT, O); hold(LEFT); sent("3 0 0 ;2 0 0 ;", "square, circle: previous, next"); slow(200); want(song() == "Song 5/Band", "the next song's name");
     hold(7); want(game_sees == LEFT, "d-pad up hidden, left stays"); hold(LEFT); hold(5); want(game_sees == LEFT, "down too"); hold(LEFT); sent("5 55 0 ;5 50 0 ;", "up, down: volume");
     for (int i = 0; i < 9; i++) hold(5, 0, 8); hold(LEFT); { ticks(6); std::string g = commands(); want(g.find("5 45 0 ;5 40 0 ;5 35 0 ;") == 0, "held: it keeps going"); if (bad) printf("        got %s\n", g.c_str()); } slow(300); sent("", "and stops");
     hold(LEFT, TR); want(game_sees == LEFT, "triangle hidden"); ticks(10); want(height() == 776, "triangle opens the panel"); hold(LEFT); want(game_sees == NONE, "the game sees the wheel's button let go"); g_wheel = 0; hold(NONE); sent("", "nothing else happened"); tap(NONE, O); ticks(20); want(!height(), "closed");
@@ -226,7 +234,7 @@ int main(int, char **argv) {
 
     if (part == "keys") {
     puts("-- keyboard"); commands();
-    key(VK_F3); want(opens(), "F3 opens"); commands(); key(VK_TAB); key(VK_SPACE); key(VK_RIGHT); sent("8 1 0 ;1 0 0 ;2 0 0 ;", "tab, space, right"); key('S'); key('R'); key('M'); sent("15 0 0 ;16 0 0 ;", "S, R: shuffle, repeat; M: no menu on a playlist here"); key(VK_TAB); key(VK_TAB); key('L'); key('O'); key(VK_SPACE); key('X'); key(VK_BACK); key('A'); key(VK_RETURN); sent("8 2 0 ;8 3 0 ;7 0 0 lo a;", "typing in the search box"); key(VK_ESCAPE); ticks(20); want(!height(), "esc closes");
+    key(VK_F3); want(opens(), "F3 opens"); commands(); key(VK_TAB); key(VK_SPACE); key(VK_RIGHT); sent("8 1 0 ;1 0 0 ;2 0 0 ;", "tab, space, right"); key('S'); key('R'); key('M'); sent("15 0 0 ;16 0 0 ;", "S, R: shuffle, repeat; M: no menu on a playlist here"); key('V'); key(VK_RIGHT); key('V'); key(VK_RIGHT); sent("5 55 0 ;2 0 0 ;", "V: the volume, and back"); key(VK_TAB); key(VK_TAB); key('L'); key('V'); key(VK_BACK); key('O'); key(VK_SPACE); key('X'); key(VK_BACK); key('A'); key(VK_RETURN); sent("8 2 0 ;8 3 0 ;7 0 0 lo a;", "typing in the search box"); key(VK_ESCAPE); ticks(20); want(!height(), "esc closes");
 
     puts("-- another controller: DualSense over Bluetooth");
     *(USHORT *)(void *)GetProcAddress(GetModuleHandleW(L"hid.dll"), "t_product") = 0x0CE6; plug(2);

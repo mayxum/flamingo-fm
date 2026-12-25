@@ -15,7 +15,7 @@
 enum : uint32_t {
     B_UP = 1, B_RIGHT = 2, B_DOWN = 4, B_LEFT = 8,
     B_SQUARE = 0x10, B_CROSS = 0x20, B_CIRCLE = 0x40, B_TRIANGLE = 0x80,
-    B_L1 = 0x100, B_R1 = 0x200, B_OPTIONS = 0x2000,
+    B_L1 = 0x100, B_R1 = 0x200, B_OPTIONS = 0x2000, B_R3 = 0x8000,
     B_DPAD = 0xF, B_FACE = 0xF0,
 };
 

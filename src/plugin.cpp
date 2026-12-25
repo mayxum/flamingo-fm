@@ -102,6 +102,7 @@ static void retry_commands() {
 static std::atomic<bool> g_held[256]; // keys the panel took; kept from the game until let go
 static std::atomic<bool> g_xpad_seen{false};
 static uint32_t g_xpad;  // buttons down on a controller that ViceHook reads, as B_ bits
+static ULONGLONG g_l1_at, g_left_at; // when L1 and d-pad left were last seen down
 static int g_repeat;     // the action being repeated, and what holds it down
 static uint32_t g_repeat_button;
 static int g_repeats;    // how many times so far
@@ -185,6 +186,15 @@ static void up_down(int d) {
     }
 }
 
+// From anywhere to the volume, and back to the same place: a long list is not walked through for it.
+static void to_volume() {
+    Ui &u = g_ui;
+    if (u.focus == ON_KEYS) return;
+    if (u.focus == ON_VOLUME) { u.focus = u.before; return; }
+    u.before = u.focus == ON_BOX ? ON_BOX : ON_LIST;
+    u.focus = ON_VOLUME;
+}
+
 static void louder(int d) {
     const int was = g_seen.volume, step = was > 20 || (was == 20 && d > 0) ? 5 : 2; // finer where the ear hears more
     g_seen.volume = std::clamp(was + d * step, 0, 100); // here too, so that a held key keeps counting before the player answers
@@ -231,7 +241,7 @@ static wchar_t typed(DWORD vk, BYTE scan) {
     return n == 1 && out[0] >= 32 && out[0] != 127 ? out[0] : 0;
 }
 
-enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_SELECT, A_BACK, A_PAUSE, A_LIKE, A_TAB_LEFT, A_TAB_RIGHT, A_SEARCH, A_MENU, A_SHUFFLE, A_REPEAT };
+enum { A_NONE, A_UP, A_DOWN, A_LEFT, A_RIGHT, A_SELECT, A_BACK, A_PAUSE, A_LIKE, A_TAB_LEFT, A_TAB_RIGHT, A_SEARCH, A_MENU, A_SHUFFLE, A_REPEAT, A_VOLUME };
 
 // g_ui is changed under g_lock; the panel is open.
 static void act(int a, int hints) {
@@ -260,6 +270,7 @@ static void act(int a, int hints) {
                 break;
             case A_SHUFFLE: command(CMD_SHUFFLE); break;
             case A_REPEAT: command(CMD_REPEAT); break;
+            case A_VOLUME: to_volume(); break;
         }
     }
     if (close) set_open(false);
@@ -303,6 +314,7 @@ static void pad_press(uint32_t b, uint32_t held, int hints) {
         case B_SQUARE: a = A_LIKE; break;
         case B_L1: a = A_TAB_LEFT; break;
         case B_R1: a = A_TAB_RIGHT; break;
+        case B_R3: a = A_VOLUME; break;
         case B_OPTIONS: a = g_ui.focus == ON_KEYS ? A_SEARCH : A_MENU; break;
     }
     if (!a) return;
@@ -323,12 +335,13 @@ static uint32_t xbox_button(DWORD vk) {
         case VK_GAMEPAD_LEFT_SHOULDER: return B_L1;
         case VK_GAMEPAD_RIGHT_SHOULDER: return B_R1;
         case VK_GAMEPAD_MENU: return B_OPTIONS;
+        case VK_GAMEPAD_RIGHT_THUMBSTICK_BUTTON: return B_R3;
     }
     return 0;
 }
 
 // Keys the open panel uses; they are kept from the game.
-static const int panel_keys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE, VK_TAB, VK_SPACE, VK_BACK, 'L', 'M', 'R', 'S'};
+static const int panel_keys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE, VK_TAB, VK_SPACE, VK_BACK, 'L', 'M', 'R', 'S', 'V'};
 
 static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL, BOOL up) {
     if (vk > 255) return;
@@ -360,6 +373,7 @@ static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL, BOOL up) {
         case 'M': if (!typing) a = A_MENU; break;
         case 'R': if (!typing) a = A_REPEAT; break;
         case 'S': if (!typing) a = A_SHUFFLE; break;
+        case 'V': if (!typing) a = A_VOLUME; break;
         case VK_BACK: if (!typing) a = A_BACK; break;
     }
     if (a) act(a, KEYBOARD);
@@ -377,6 +391,21 @@ static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL, BOOL up) {
 
 // ---- the radio (script thread) ----
 
+static uint32_t held_now(ULONGLONG now) { return (now - pad::last < 500 ? (uint32_t)pad::down : 0) | g_xpad; }
+
+// The game says "open" for the radio wheel (d-pad left) and for the one with weapons and items (L1) alike.
+// In the second, Square heals and Triangle is adrenaline, so nothing there may be ours. L1 inside the radio
+// wheel only changes the station: what counts is the button that opened it.
+static bool radio_wheel(bool open) {
+    static bool was, items, told;
+    if (open && !was) {
+        items = g_l1_at > g_left_at && GetTickCount64() - g_l1_at < 1000;
+        if (items && !told) { told = true; say("the weapon wheel is open: its buttons stay the game's"); }
+    }
+    was = open;
+    return open && !items;
+}
+
 static void radio_tick() {
     static bool started, was_listening, was_other, was_tuned, resume, ducked;
     static ULONGLONG speech_at;
@@ -386,7 +415,7 @@ static void radio_tick() {
     const radio::Now now = radio::look();
     if (!radio::installed) return;
 
-    const int wheel = !now.wheel ? 0 : now.tuned ? 2 : 1;
+    const int wheel = !radio_wheel(now.wheel) ? 0 : now.tuned ? 2 : 1;
     if (g_wheel.exchange(wheel) != wheel) SetEvent(g_wake);
     {
         std::lock_guard<std::mutex> l(g_lock);
@@ -417,7 +446,7 @@ static void radio_tick() {
 }
 
 static void let_go(ULONGLONG now) {
-    if (g_repeat_button && !((now - pad::last < 500 ? (uint32_t)pad::down : 0) & g_repeat_button) && !(g_xpad & g_repeat_button)) g_repeat = 0;
+    if (g_repeat_button && !(held_now(now) & g_repeat_button)) g_repeat = 0;
 }
 
 // The wheel shows the song itself; it gets the names here.
@@ -452,12 +481,15 @@ static void script() {
             if (first) { first = false; say("PlayStation controller seen"); }
             const uint32_t held = pad::down | fresh;
             // The shoulder button first, so that R1 and d-pad down in one report still count.
-            for (uint32_t b = 1; b <= B_OPTIONS; b <<= 1) if ((fresh & b) && !(b == B_R1 && (fresh & B_DOWN))) pad_press(b, held, PLAYSTATION);
+            for (uint32_t b = 1; b <= B_R3; b <<= 1) if ((fresh & b) && !(b == B_R1 && (fresh & B_DOWN))) pad_press(b, held, PLAYSTATION);
         }
+        const uint32_t down = held_now(now);
+        if (down & B_L1) g_l1_at = now;
+        if (down & B_LEFT) g_left_at = now;
         if (g_radio && now >= radio_at) { radio_at = now + 50; radio_tick(); song_names(); }
 
         uint32_t hide = 0;
-        if (g_open) hide = B_DPAD | B_FACE | B_L1 | B_R1 | B_OPTIONS;
+        if (g_open) hide = B_DPAD | B_FACE | B_L1 | B_R1 | B_R3 | B_OPTIONS;
         else if (g_wheel == 2) hide = B_SQUARE | B_CIRCLE | B_TRIANGLE | B_UP | B_DOWN;
         pad::hide = hide;
         pad::with_r1 = !g_pad_open ? 0 : !g_open && g_listening ? B_DOWN | B_LEFT | B_RIGHT : B_DOWN;
@@ -555,6 +587,7 @@ static DWORD WINAPI window_thread(void *) {
         Painter paint;
         LONG seq = -1;
         uint32_t carded = 0;
+        bool early = false, after_ad = false; // the card came before the song; an ad came in between
         ULONGLONG card_from = 0, asked = 0;
         bool shown = false, first = true, menu_paused = false;
         int menu_was = 0;
@@ -588,9 +621,16 @@ static DWORD WINAPI window_thread(void *) {
             { std::lock_guard<std::mutex> l(g_lock); u = g_ui; open = g_open; }
             const ULONGLONG now = GetTickCount64();
             const bool wheel = !open && g_wheel == 2;
-            if (s->track_gen != carded && (s->flags & F_PLAYING) && !(s->flags & F_AD) && s->dur > 0) {
-                // Once the song itself plays. The card repaints when its cover comes.
+            const bool song = (s->flags & F_PLAYING) && s->dur > 0;
+            if (early && song) { // an ad came first: once more, with the song itself
+                early = false;
+                if (s->flags & F_AD) { carded = 0; after_ad = true; }
+            }
+            if (s->track_gen != carded && s->title[0] && !(s->flags & F_AD) && (song || (!after_ad && (s->flags & F_COMING)))) {
+                // As soon as its name is known, while it still loads. The card repaints when its cover comes.
                 carded = s->track_gen;
+                early = !song;
+                after_ad = false;
                 if (g_card && !open) card_from = now;
             }
             if (g_tune_card.exchange(false) && g_card && !open && !radio::native_text) card_from = now; // the game shows its own

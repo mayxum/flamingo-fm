@@ -24,9 +24,11 @@ const latest = () => { const n = asks; return () => wanted && n === asks; };
 const stop = () => { wanted = false; asks++; starting = 0; };
 let volumeBack = 0;   // some pages forget the volume, so it is kept here
 let loud = null;      // the normal volume, while someone talks
-function report() {
-  const s = service.now();
+let sent = '', closely = 0; // what was last reported, and until when to look often
+const sign = s => [s.playing, s.ad, s.id, s.title, s.artist, s.art, s.dur > 0].join(FS);
+function report(s = service.now()) {
   if (!s) return;
+  sent = sign(s);
   if (volumeBack < 2) { // at the start, and again when the first song plays
     volumeBack = s.playing ? 2 : 1;
     const was = kept.get('volume');
@@ -34,13 +36,25 @@ function report() {
   }
   send('state', s.playing ? 1 : 0, s.ad ? 1 : 0, (s.pos || 0).toFixed(2), (s.dur || 0).toFixed(2), Math.round(loud ?? service.volume()),
     s.liked ? 1 : 0, service.signedIn() ? 1 : 0, clean(s.id, 100), clean(s.title, 150), clean(s.artist, 150),
-    s.shuffle ? 1 : 0, s.repeat || 0, s.preview ? 1 : 0, clean(s.debug, 80));
+    s.shuffle ? 1 : 0, s.repeat || 0, s.preview ? 1 : 0, clean(s.debug, 80),
+    wanted && !s.playing && !s.ad && s.id && s.title ? 1 : 0); // it is about to play
   if (s.id !== track) {
     track = s.id;
-    if (s.id) service.remember?.(s.id);
+    if (s.id) { service.remember?.(s.id); soon(); }
     setTimeout(remark, 500);
   }
   if (!s.ad && s.art !== artFor) { artFor = s.art; sendArt(s.art); }
+}
+// A song changes. No event tells when its name, length and cover are there, so for a few seconds it is looked up often.
+async function soon() {
+  const idle = Date.now() >= closely;
+  closely = Date.now() + 4000;
+  if (!idle) return;
+  while (Date.now() < closely) {
+    await sleep(100);
+    const s = service.now();
+    if (s && sign(s) !== sent) report(s);
+  }
 }
 async function sendArt(src) {
   if (!src) return send('art', '');
@@ -213,11 +227,12 @@ function run() { // the service file calls this last
   window.chrome.webview.addEventListener('message', e => {
     const [cmd, arg, text] = String(e.data).split(FS);
     if (!Object.hasOwn(commands, cmd)) return;
+    if (['next', 'prev', 'play', 'resume', 'toggle'].includes(cmd)) soon();
     try { Promise.resolve(commands[cmd](arg, text)).catch(wrong).then(() => setTimeout(report, 150)); } catch (e) { wrong(e); }
   });
   let last = 0;
   for (const n of ['play', 'playing', 'pause', 'seeked', 'volumechange', 'ended', 'loadedmetadata'])
-    document.addEventListener(n, () => setTimeout(report, 60), true);
+    document.addEventListener(n, () => { if (n === 'ended') soon(); setTimeout(report, 60); }, true);
   document.addEventListener('timeupdate', () => { const t = Date.now(); if (t - last > 3000) { last = t; report(); } }, true);
   const begin = async () => {
     try { await service.ready?.(); } catch (e) { log(e); return send('broken'); }

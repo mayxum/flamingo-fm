@@ -161,6 +161,14 @@ const parts = {
     await p.tell(1300, 'volume', 30);
     want(p.state()?.[2] === '1', 'an advert is known');
     p.d.querySelector('[data-testid="now-playing-bar"]').dataset.testadtype = 'ad-type-none';
+    // No event tells of a new song here, and the look once a second would be late.
+    const titled = n => p.out.some(m => m[0] === 'state' && m[9] === n), name = n => { p.d.querySelector('[data-testid="context-item-link"]').textContent = n; };
+    await p.tell(150, 'next'); name('Skipped to'); await wait(250);
+    want(titled('Skipped to'), 'a skip: the next song is known at once');
+    await wait(4500); p.d.querySelector('[data-testid="playback-position"]').textContent = '3:19'; await wait(1100); // the last second
+    p.out.length = 0; name('Came by itself'); await wait(250);
+    want(titled('Came by itself'), 'and one that comes by itself');
+    p.d.querySelector('[data-testid="playback-position"]').textContent = '0:10';
     p.clicks.length = 0;
     await p.tell(200, 'next'); await p.tell(200, 'prev'); await p.tell(700, 'shuffle'); await p.tell(200, 'repeat');
     want(p.clicks.join() === 'control-button-skip-forward,control-button-skip-back,mix,control-button-repeat', 'next, back, shuffle, repeat');

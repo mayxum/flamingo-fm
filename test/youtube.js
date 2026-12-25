@@ -16,6 +16,8 @@ const row = (id, list) => ({ musicResponsiveListItemRenderer: {
     { menuServiceItemRenderer: { text: T('Delete it'), serviceEndpoint: { playlistEditEndpoint: {} } } }] } } } });
 const tile = (name, id) => ({ musicTwoRowItemRenderer: { title: T(name), subtitle: T('Playlist'), navigationEndpoint: browse(id) } });
 const next = token => ({ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token } } } });
+let listed = []; // the page's queue
+const asked = []; // covers
 let homeLate = 0; // how long Home takes
 async function fetchPage(p, b) {
   if (b.browseId === 'FEmusic_home' && homeLate) { await wait(homeLate); return { contents: [row('home', 'PLhome')] }; }
@@ -40,11 +42,11 @@ let newBar = false;
 const kept = { shuffleEnabled: false, repeatMode: 'NONE' }, toggle = press => ({ on: false, click() { press(this); }, getAttribute(n) { return n === 'aria-pressed' ? String(this.on) : null; } });
 const likes = toggle(b => b.on = !b.on), miniButtons = [toggle(b => b.on = kept.shuffleEnabled = !kept.shuffleEnabled), toggle(b => { kept.repeatMode = { NONE: 'ALL', ALL: 'ONE', ONE: 'NONE' }[kept.repeatMode]; b.on = kept.repeatMode !== 'NONE'; })];
 const heard = {}; // what the page listens to
-const document = { getElementById: () => mp, readyState: 'complete', visibilityState: 'hidden', addEventListener(n, f) { (heard[n] ??= []).push(f); }, querySelectorAll: s => newBar && s.startsWith('ytmusic-miniplayer') ? miniButtons : [],
+const document = { getElementById: () => mp, readyState: 'complete', visibilityState: 'hidden', addEventListener(n, f) { (heard[n] ??= []).push(f); }, querySelectorAll: s => s.includes('queue-item') ? listed : newBar && s.startsWith('ytmusic-miniplayer') ? miniButtons : [],
   querySelector: s => s === 'ytmusic-app' ? app : s === 'ytmusic-player-bar' ? (newBar ? null : barEl) : newBar && s === 'ytmusic-miniplayer like-button-view-model button' ? likes : s === '#queue' ? queue : s === '#movie_player video' ? film : null };
 const film = { paused: false, ended: false, currentTime: 5, readyState: 4 };
 store['flamingo-volume'] = '15';
-const w = { document, location: { hostname: 'music.youtube.com', search: '' }, navigator: { mediaSession: {} }, setTimeout, URLSearchParams, CustomEvent: class { constructor(n, o) { Object.assign(this, o); } }, console,
+const w = { document, fetch: async u => { asked.push(u); throw new Error('no pictures here'); }, location: { hostname: 'music.youtube.com', search: '' }, navigator: { mediaSession: {} }, setTimeout, URLSearchParams, CustomEvent: class { constructor(n, o) { Object.assign(this, o); } }, console,
   localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = String(v), removeItem: k => delete store[k] }, ytcfg: { get: () => signed },
   chrome: { webview: { postMessage: m => out.push(m.split(FS)), addEventListener: (_, f) => hear = f } }, addEventListener() { } };
 w.window = w; w.top = w;
@@ -54,7 +56,7 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
 (async () => {
   await wait(100);
   const s = out.find(m => m[0] === 'state');
-  want(volume === 15 && s?.length === 15 && s[5] === '15', 'last time\'s volume is back');
+  want(volume === 15 && s?.length === 16 && s[5] === '15', 'last time\'s volume is back');
   await tell('view', 1);
   let p = page();
   want(p.items.length === 6 && p.items[5][0] === 'My list' && p.items[5][2] === '2' && p.busy === '0', 'library: its parts, then the playlists');
@@ -123,6 +125,24 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   pressed.length = 0; const begins = () => heard.playing.forEach(f => f({}));
   await tell('view', 1); await tell('play', 5); await tell('play', 2); await tell('pause'); begins();
   want(pressed.join() === 'pause,pause', 'a song that starts after the pause is stopped');
+  // A skip: the player knows only the song's id at first, the queue its name. The media details are still the last song's.
+  const states = () => out.filter(m => m[0] === 'state'), cover = u => [{ src: u }];
+  const real = { ...mp }, media = w.navigator.mediaSession; let ends = 200, about = { video_id: 'b', title: 'Song b', author: 'Artist' }, adNow = false;
+  Object.assign(mp, { getVideoData: () => about, getDuration: () => ends, classList: { contains: () => adNow } });
+  media.metadata = { title: 'Song b', artist: 'Artist', artwork: cover('b.jpg') }; await tell('volume', 15);
+  listed = [{ closest: () => null, hasAttribute: () => false, data: { videoId: 'n', title: T('Song n'), shortBylineText: T('Next one'), thumbnail: { thumbnails: [{ url: 'n.jpg' }] } } }];
+  mp.nextVideo = () => { about = { video_id: 'n' }; ends = 0; film.paused = true; };
+  out.length = 0; hear({ data: 'next' }); await wait(300);
+  let c = states().at(-1); want(c[8] === 'n' && c[9] === 'Song n' && c[10] === 'Next one' && c[1] === '0' && c[15] === '1', 'a skip: the next song has its name before it has loaded');
+  want(asked.at(-1) === 'n.jpg', 'and its own cover, not the last one');
+  about = { video_id: 'n', title: 'Song n', author: 'Next one' }; ends = 180; film.paused = false; out.length = 0; await wait(250); // no event tells
+  c = states().at(-1); want(c?.[9] === 'Song n' && c[1] === '1' && c[4] === '180.00' && c[15] === '0', 'it is seen at once when it plays');
+  media.metadata = { title: 'Song n (long name)', artist: 'Next one', artwork: cover('n2.jpg') }; await wait(250);
+  want(states().at(-1)[9] === 'Song n (long name)' && asked.at(-1) === 'n2.jpg', 'then the page\'s own details');
+  await tell('pause'); film.paused = true; about = { video_id: 'b', title: 'Song b' }; await tell('volume', 15);
+  want(states().at(-1)[15] === '0', 'another song after a pause is not about to play');
+  await wait(4200); out.length = 0; await wait(400); want(!states().length, 'and after a while it looks no more');
+  film.paused = false; listed = []; delete media.metadata; Object.assign(mp, real); await tell('volume', 15);
   mp.nextVideo = () => pressed.push('next'); pressed.length = 0;
   await tell('pause'); await tell('next'); begins();
   want(pressed.join() === 'pause,next', 'a skip after a pause plays');

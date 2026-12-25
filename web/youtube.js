@@ -18,6 +18,7 @@ function flip(name, button) { // shuffle or repeat
   button.click();
 }
 let stopped = 0; // when the last pause came
+let details = { id: '', at: 0 }; // the song, and the media details that were there before it: those are the last song's, or an ad's
 const playing = () => { const v = video(); return !!v && !v.paused && !v.ended; };
 const signedIn = () => !!window.ytcfg?.get('LOGGED_IN');
 
@@ -74,7 +75,7 @@ function queue() {
   for (const el of document.querySelectorAll('ytmusic-player-queue ytmusic-player-queue-item')) {
     if (el.closest('#counterpart-renderer') || out.length >= MOST) continue;
     const d = el.data || el.__data?.data;
-    if (d) out.push({ title: runs(d.title), sub: [runs(d.shortBylineText || d.longBylineText), runs(d.lengthText)].filter(Boolean).join(' \u2022 '), play: d.navigationEndpoint, vid: d.videoId, offers: d.menu?.menuRenderer?.items, menu: true, el, now: !!d.selected || el.hasAttribute('selected') });
+    if (d) out.push({ title: runs(d.title), sub: [runs(d.shortBylineText || d.longBylineText), runs(d.lengthText)].filter(Boolean).join(' \u2022 '), artist: runs(d.shortBylineText || d.longBylineText), art: d.thumbnail?.thumbnails?.at(-1)?.url, play: d.navigationEndpoint, vid: d.videoId, offers: d.menu?.menuRenderer?.items, menu: true, el, now: !!d.selected || el.hasAttribute('selected') });
   }
   return out;
 }
@@ -189,11 +190,17 @@ service = {
     if (!p?.getPlayerState) return null;
     const data = p.getVideoData?.() || {}, meta = navigator.mediaSession.metadata, v = video();
     // While an ad runs, the page's media details are the ad's, so the song's own are used.
-    const ad = p.classList.contains('ad-showing'), own = !ad && p.getDuration?.() && meta;
-    return { playing: playing(), ad, pos: p.getCurrentTime?.(), dur: p.getDuration?.(), id: data.video_id || '',
+    const ad = p.classList.contains('ad-showing'), id = data.video_id || '', t = Date.now();
+    if (id !== details.id) details = { id, at: t, old: details.last };
+    if (ad) Object.assign(details, { old: meta, at: t });
+    details.last = meta;
+    const own = !ad && p.getDuration?.() && (meta !== details.old || t - details.at > 5000) && meta;
+    // The queue knows the next song before the player has loaded it.
+    const next = id && !own && !ad ? queue().find(i => i.vid === id) : null;
+    return { playing: playing(), ad, pos: p.getCurrentTime?.(), dur: p.getDuration?.(), id,
       liked: document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status') === 'LIKE' || (!bar() && likeButton()?.getAttribute('aria-pressed') === 'true'),
-      title: (own && meta.title) || data.title, artist: (own && meta.artist) || data.author,
-      art: (meta?.artwork?.at(-1)?.src || '').replace(/=w\d+-h\d+/, '=w160-h160'),
+      title: (own && meta.title) || data.title || next?.title, artist: (own && meta.artist) || data.author || next?.artist,
+      art: ((own ? meta.artwork?.at(-1)?.src : next?.art) || '').replace(/=w\d+-h\d+/, '=w160-h160'),
       shuffle: bar()?.shuffleOn ?? queued()?.shuffleEnabled, repeat: Math.max(0, ['NONE', 'ALL', 'ONE'].indexOf(bar()?.repeatMode ?? queued()?.repeatMode)),
       debug: `muted ${p.isMuted?.() ? 1 : 0} ${document.visibilityState} media ${(v?.currentTime || 0).toFixed(1)} ready ${v?.readyState ?? -1}` };
   },

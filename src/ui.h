@@ -31,7 +31,8 @@ enum Focus { ON_SERVICE, ON_VOLUME, ON_SEEK, ON_CONTROLS, ON_BOX, ON_LIST, ON_KE
 enum Control { C_SHUFFLE, C_PREV, C_PLAY, C_NEXT, C_REPEAT, C_LIKE, CONTROLS };
 enum Hints { KEYBOARD, PLAYSTATION, XBOX };
 struct Ui {
-    int focus = ON_LIST, tab = VIEW_HOME, row = 0, top = 0, key = 10, control = C_PLAY;
+    int focus = ON_LIST, before = ON_LIST, tab = VIEW_HOME, row = 0, top = 0, key = 10, control = C_PLAY;
+    // before: where the jump to the volume came from
     int service = SV_NONE, choice = 0; // the one in use, and the one the cursor is on in the header
     std::wstring query;
     int hints = KEYBOARD; // whose buttons to name
@@ -145,11 +146,11 @@ class Painter {
         });
     }
     // The button for something, dark on white as the game draws them, or a key's name.
-    enum { K_CROSS, K_CIRCLE, K_SQUARE, K_TRIANGLE, K_L1, K_R1, K_LEFT, K_RIGHT, K_OPTIONS, K_UP_DOWN, K_MENU };
+    enum { K_CROSS, K_CIRCLE, K_SQUARE, K_TRIANGLE, K_L1, K_R1, K_LEFT, K_RIGHT, K_OPTIONS, K_UP_DOWN, K_MENU, K_R3 };
     static const wchar_t *button_name(int hints, int k) {
-        static const wchar_t *const keys[] = {L"Enter", L"Esc", L"L", L"Space", L"Shift Tab", L"Tab", L"\u2190", L"\u2192", L"Enter", L"\u2191\u2193", L"M"};
-        static const wchar_t *const xbox[] = {L"A", L"B", L"X", L"Y", L"LB", L"RB", nullptr, nullptr, L"Menu", nullptr, L"Menu"};
-        static const wchar_t *const ps[] = {nullptr, nullptr, nullptr, nullptr, L"L1", L"R1", nullptr, nullptr, L"Options", nullptr, L"Options"};
+        static const wchar_t *const keys[] = {L"Enter", L"Esc", L"L", L"Space", L"Shift Tab", L"Tab", L"\u2190", L"\u2192", L"Enter", L"\u2191\u2193", L"M", L"V"};
+        static const wchar_t *const xbox[] = {L"A", L"B", L"X", L"Y", L"LB", L"RB", nullptr, nullptr, L"Menu", nullptr, L"Menu", L"RS"};
+        static const wchar_t *const ps[] = {nullptr, nullptr, nullptr, nullptr, L"L1", L"R1", nullptr, nullptr, L"Options", nullptr, L"Options", L"R3"};
         return hints == KEYBOARD ? keys[k] : hints == XBOX ? xbox[k] : ps[k];
     }
     float button_width(int hints, int k, float r) {
@@ -188,9 +189,14 @@ class Painter {
     // "[button] words" pairs, in the middle of a line
     struct Hint { int k; std::wstring what; };
     void hint_line(int hints, float cx, float y, const std::vector<Hint> &all, float r = 11, float size = 18, bool edge = false) {
-        const float gap = 7, between = r * 2.2f;
-        float total = -between;
-        for (const Hint &h : all) total += button_width(hints, h.k, r) + gap + width(h.what, size) + between;
+        const float gap = 7;
+        float between, total;
+        auto measure = [&] {
+            total = -(between = r * 2.2f);
+            for (const Hint &h : all) total += button_width(hints, h.k, r) + gap + width(h.what, size) + between;
+        };
+        measure();
+        for (int i = 0; i < 8 && total > 2 * cx - 24; i++) { r *= .93f; size *= .93f; measure(); } // too long for the line: smaller
         float x = cx - total / 2;
         for (const Hint &h : all) {
             const float bw = button_width(hints, h.k, r), tw = width(h.what, size);
@@ -462,6 +468,8 @@ public:
         else if (u.focus == ON_SERVICE) hints.push_back({K_CROSS, u.choice == u.service ? L"Account" : L"Switch"});
         else if (here) { hints.push_back({K_CROSS, L"Select"}); hints.push_back({K_MENU, L"More"}); }
         else { hints.push_back({K_LEFT, u.focus == ON_SEEK ? L"Back 10 s" : L"Quieter"}); hints.push_back({K_RIGHT, u.focus == ON_SEEK ? L"Ahead 10 s" : L"Louder"}); }
+        if (u.focus == ON_LIST) hints.push_back({K_R3, L"Volume"});
+        else if (u.focus == ON_VOLUME) hints.push_back({K_R3, L"Return"});
         hints.push_back({K_CIRCLE, away});
         hint_line(u.hints, cx, hy, hints);
         return end();

@@ -281,6 +281,7 @@ service = {
     setInterval(() => { // the sound comes from outside the page's elements, so no event tells
       const s = service.now(), is = [s.playing, s.id, s.dur, s.liked, s.shuffle, s.repeat, service.volume()].join('|'), t = Date.now();
       if (s.playing && !wanted && t - stopped < 10000) press('control-button-playpause'); // its sound came after the pause
+      if (s.playing && s.dur > 0 && s.dur - s.pos < 2) soon(); // the next one comes
       if (is !== was || (s.playing && t - at > 3000)) { was = is; at = t; report(); }
     }, 1000);
   },

@@ -204,7 +204,7 @@ static void take_commands() {
     for (FmCommand c; fm_pull(g_shared, c);) {
         c.text[127] = 0;
         std::wstring arg = std::to_wstring(c.arg);
-        if (c.type == CMD_VIEW || c.type == CMD_SEARCH || c.type == CMD_PLAY || c.type == CMD_MENU || c.type == CMD_RESUME) read_page();
+        if (c.type == CMD_VIEW || c.type == CMD_SEARCH || c.type == CMD_PLAY || c.type == CMD_MENU || c.type == CMD_RESUME || c.type == CMD_NEXT || c.type == CMD_PREV) read_page();
         switch (c.type) {
             case CMD_TOGGLE: to_page(L"toggle"); break;
             case CMD_NEXT: to_page(L"next"); break;
@@ -276,6 +276,7 @@ static void from_page(const std::wstring &m) {
         g_state.repeat = _wtoi(f[12].c_str());
         if (g_state.repeat < 0 || g_state.repeat > REPEAT_ONE) g_state.repeat = REPEAT_OFF;
         set_flag(F_PREVIEW, f[13] == L"1");
+        set_flag(F_COMING, f.size() > 15 && f[15] == L"1");
         if (f[8] != g_track) { g_track = f[8]; g_state.track_gen++; }
         publish();
         // No titles in the log, only what helps to find a fault.
