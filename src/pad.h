@@ -3,7 +3,8 @@
 // buttons, and clears the ones the panel is using before they look. It opens
 // no device and adds no thread. DS4Windows' virtual controller works the same.
 //
-// It changes three entries of the program's import table, in memory only.
+// It changes three entries of an import table, in memory only: the program's own, or
+// that of larp_runtime.dll, which does the reading since LARP 0.9.
 #pragma once
 #include <windows.h>
 #include <stdint.h>
@@ -154,8 +155,8 @@ static BOOL WINAPI my_result_ex(HANDLE file, OVERLAPPED *ov, DWORD *got, DWORD m
     return ok;
 }
 
-static void **import_slot(const char *name) {
-    uint8_t *base = (uint8_t *)GetModuleHandleW(nullptr);
+static void **import_slot(HMODULE module, const char *name) {
+    uint8_t *base = (uint8_t *)module;
     auto *nt = (IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     const IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (!dir.VirtualAddress) return nullptr;
@@ -179,9 +180,13 @@ static bool swap(void **slot, void *from, void *to) {
 }
 
 static bool start() {
-    slot_read = import_slot("ReadFile");
-    slot_result = import_slot("GetOverlappedResult");
-    slot_result_ex = import_slot("GetOverlappedResultEx");
+    for (HMODULE m : {GetModuleHandleW(nullptr), GetModuleHandleW(L"larp_runtime.dll")}) {
+        if (!m) continue;
+        slot_read = import_slot(m, "ReadFile");
+        slot_result = import_slot(m, "GetOverlappedResult");
+        slot_result_ex = import_slot(m, "GetOverlappedResultEx");
+        if (slot_read && slot_result_ex) break;
+    }
     if (!slot_read || !slot_result_ex) return false;
     real_read = (ReadFn)*slot_read;
     real_result_ex = (ResultExFn)*slot_result_ex;

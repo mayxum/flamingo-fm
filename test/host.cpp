@@ -7,6 +7,11 @@
 #include <atomic>
 #include "../src/shared.h"
 #include "../src/radio.h" // for its table of code checks
+#ifdef RUNTIME // as LARP 0.9: this program does not import the reads itself
+static HMODULE runtime() { static HMODULE m = LoadLibraryW(L"larp_runtime.dll"); return m; }
+#define ReadFile ((BOOL(WINAPI *)(HANDLE, void *, DWORD, DWORD *, OVERLAPPED *))(void *)GetProcAddress(runtime(), "rt_read"))
+#define GetOverlappedResultEx ((BOOL(WINAPI *)(HANDLE, OVERLAPPED *, DWORD *, DWORD, BOOL))(void *)GetProcAddress(runtime(), "rt_result_ex"))
+#endif
 typedef void (*KH)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL);
 static HMODULE h; static void *fib, *me; static HWND win; static int bad;
 template <class T> T *var(const char *n) { return (T *)(void *)GetProcAddress(h, n); }
@@ -147,10 +152,13 @@ static void slow(int ms) { ticks(ms / 10); }
 
 static HMODULE load() { HMODULE a = LoadLibraryW(L"FlamingoFM.asi"); if (!a) { printf("no asi %lu\n", GetLastError()); exit(1); } fib = CreateFiber(1 << 20, run, 0); return a; }
 int main(int, char **argv) {
-    const std::string part = argv[1] ? argv[1] : "";
+    const std::string part = !argv[1] ? "" : !strcmp(argv[1], "runtime") ? "pad" : argv[1];
     DeleteFileW(L"FlamingoFM/commands.txt"); DeleteFileW(L"FlamingoFM.ini");
     if (part != "first") { FILE *f = fopen("FlamingoFM.ini", "w"); fputs("[FlamingoFM]\nservice = youtube\n", f); fclose(f); } setvbuf(stdout, 0, _IONBF, 0);
     LoadLibraryW(L"hid.dll");
+#ifdef RUNTIME
+    runtime(); // there before any mod
+#endif
     h = LoadLibraryW(L"ViceHook.dll"); me = ConvertThreadToFiber(0); ((void (*)(void *))(void *)GetProcAddress(h, "t_main"))(me);
     g_larp = part == "larp";
     make_game(); make_wheel(part == "radio" || part == "larp"); *var<void *>("t_base") = base; *var<void *>("t_native") = (void *)native;
