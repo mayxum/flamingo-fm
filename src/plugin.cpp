@@ -29,6 +29,7 @@ static struct {
     bool (*keyDownRaw)(int);
     void (*logLine)(const char *);
 } hook;
+static BOOL (*key_is_down)(int); // the public ViceHook's keyDownRaw
 enum { BLOCK_KEYBOARD = 1, BLOCK_PAD = 2 };
 
 static HMODULE g_self;
@@ -39,9 +40,10 @@ static bool g_pad_open = true, g_card = true, g_start_early = false, g_radio = t
 static std::mutex g_lock; // guards g_ui and g_open
 static Ui g_ui;
 static bool g_open;
-static std::wstring g_ini;
+static std::wstring g_ini, g_open_name = L"F3"; // the settings, and what the open key is called
 static const wchar_t *const SERVICE_NAMES[SERVICES] = {L"youtube", L"spotify", L"apple"}; // in the ini
 static std::atomic<bool> g_stop{false}, g_want_player{false};
+static std::atomic<bool> g_cannot_show{false}; // the panel is open, but nothing can be drawn
 static std::atomic<bool> g_listening{false}, g_resume{false}, g_tune_card{false}, g_menu{false};
 static std::atomic<int> g_wheel{0}; // the radio wheel: 0 closed, 1 on another station, 2 on ours
 static HANDLE g_wake, g_thread;
@@ -79,8 +81,10 @@ static void send_unsent() { // under g_command_lock
     g_some_unsent = !g_unsent.empty();
 }
 static void command(int type, int arg = 0, const wchar_t *text = L"", uint32_t gen = 0) {
+    if (type == CMD_NEXT || type == CMD_PREV) say(type == CMD_NEXT ? "skip: next" : "skip: previous"); // to compare with what the page did
     FmCommand c = {};
     if (type == CMD_PLAY || type == CMD_RESUME) g_play_asked = GetTickCount64();
+    else if (type == CMD_PAUSE || (type == CMD_TOGGLE && (g_shared->state.flags & F_PLAYING))) g_play_asked = 0;
     c.type = type;
     c.arg = arg;
     c.gen = gen;
@@ -196,6 +200,7 @@ static void to_volume() {
 }
 
 static void louder(int d) {
+    if (g_seen.volume < 0 || g_seen.service != g_ui.service) return; // not known for this service yet
     const int was = g_seen.volume, step = was > 20 || (was == 20 && d > 0) ? 5 : 2; // finer where the ear hears more
     g_seen.volume = std::clamp(was + d * step, 0, 100); // here too, so that a held key keeps counting before the player answers
     command(CMD_VOLUME, g_seen.volume);
@@ -276,7 +281,11 @@ static void act(int a, int hints) {
     if (close) set_open(false);
     SetEvent(g_wake);
 }
-static bool repeats(int a) { return a >= A_UP && a <= A_RIGHT; }
+// What goes on while it is held. Left and right in the list skip songs: that is once a press.
+static bool repeats(int a) {
+    const int f = g_ui.focus;
+    return a == A_UP || a == A_DOWN || ((a == A_LEFT || a == A_RIGHT) && f != ON_LIST && f != ON_BOX);
+}
 
 static HWND game_window() { // the foreground window, if it is the game's
     HWND w = GetForegroundWindow();
@@ -341,13 +350,15 @@ static uint32_t xbox_button(DWORD vk) {
 }
 
 // Keys the open panel uses; they are kept from the game.
-static const int panel_keys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE, VK_TAB, VK_SPACE, VK_BACK, 'L', 'M', 'R', 'S', 'V'};
+static const int panel_keys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE, VK_TAB, VK_SPACE, VK_BACK, 'L', 'M', 'R', 'U', 'V'}; // not W, A, S and D: they drive
 
-static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL, BOOL up) {
+static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL again, BOOL up) { // again: Windows repeats a key that is held
     if (vk > 255) return;
     if (const uint32_t b = xbox_button(vk)) {
         if (up) { g_xpad &= ~b; return; }
         if (g_xpad & b) return;
+        // Newer ViceHooks tell of a PlayStation controller's buttons as well. pad.h has those already, and a press counts once.
+        if (GetTickCount64() - pad::last < 500) return;
         g_xpad |= b;
         g_xpad_seen = true;
         const bool was = g_open;
@@ -356,9 +367,13 @@ static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL, BOOL up) {
         return;
     }
     if (up) { if (g_repeat_key == vk) g_repeat = 0; return; }
-    if ((int)vk == g_open_key && !alt) { g_held[vk] = true; set_open(!g_open); return; } // only this thread opens and closes
+    const bool typing = g_open && (g_ui.focus == ON_BOX || g_ui.focus == ON_KEYS);
+    if ((int)vk == g_open_key && !alt && !(typing && MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR))) { // a letter as the open key can still be typed
+        g_held[vk] = true;
+        if (!again) set_open(!g_open); // only this thread opens and closes
+        return;
+    }
     if (!g_open || alt) return;
-    const bool typing = g_ui.focus == ON_BOX || g_ui.focus == ON_KEYS;
     int a = A_NONE;
     switch (vk) {
         case VK_UP: a = A_UP; break;
@@ -372,10 +387,11 @@ static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL, BOOL up) {
         case 'L': if (!typing) a = A_LIKE; break;
         case 'M': if (!typing) a = A_MENU; break;
         case 'R': if (!typing) a = A_REPEAT; break;
-        case 'S': if (!typing) a = A_SHUFFLE; break;
+        case 'U': if (!typing) a = A_SHUFFLE; break;
         case 'V': if (!typing) a = A_VOLUME; break;
         case VK_BACK: if (!typing) a = A_BACK; break;
     }
+    if (again && (a || vk == VK_BACK)) return; // the script repeats what should be, at its own pace
     if (a) act(a, KEYBOARD);
     else if (typing) {
         std::lock_guard<std::mutex> l(g_lock);
@@ -412,7 +428,8 @@ static void radio_tick() {
     static int sure; // a station counts once it has been the same for a moment
     if (!started) { started = true; g_radio = radio::start(); }
     if (!g_radio) return;
-    const radio::Now now = radio::look();
+    const bool playing = g_shared->state.flags & F_PLAYING;
+    const radio::Now now = radio::look(playing);
     if (!radio::installed) return;
 
     const int wheel = !radio_wheel(now.wheel) ? 0 : now.tuned ? 2 : 1;
@@ -436,12 +453,12 @@ static void radio_tick() {
     if (g_resume.exchange(false) && was_listening) { resume = false; command(CMD_RESUME); } // after the change of service, which goes first
     if (resume && !g_menu && (g_shared->state.flags & F_READY)) { resume = false; command(CMD_RESUME); }
     // Music started from the panel makes way when one of the game's stations comes on.
-    if (now.other && !was_other && !was_listening && (g_shared->state.flags & F_PLAYING)) command(CMD_PAUSE);
+    if (now.other && !was_other && !was_listening && playing) command(CMD_PAUSE);
     was_other = now.other;
 
     const ULONGLONG t = GetTickCount64();
     if (now.speech) speech_at = t;
-    const bool duck = now.listening && speech_at && t - speech_at < 700;
+    const bool duck = (now.listening || playing) && speech_at && t - speech_at < 700;
     if (duck != ducked) { ducked = duck; command(CMD_DUCK, duck); }
 }
 
@@ -476,12 +493,17 @@ static void script() {
         const ULONGLONG now = GetTickCount64();
         pad::script_tick = now;
         retry_commands();
+        if (g_cannot_show.exchange(false) && g_open) { set_open(false); say("the panel can't be drawn here, so it closed again"); } // open and unseen, it would keep the keys from the game
         if (uint32_t fresh = pad::pressed.exchange(0)) {
             static bool first = true;
             if (first) { first = false; say("PlayStation controller seen"); }
-            const uint32_t held = pad::down | fresh;
+            const uint32_t held = pad::down | fresh, with_r1 = pad::pressed_with_r1.exchange(0);
             // The shoulder button first, so that R1 and d-pad down in one report still count.
-            for (uint32_t b = 1; b <= B_R3; b <<= 1) if ((fresh & b) && !(b == B_R1 && (fresh & B_DOWN))) pad_press(b, held, PLAYSTATION);
+            for (uint32_t b = 1; b <= B_R3; b <<= 1) if ((fresh & b) && !(b == B_R1 && (fresh & B_DOWN))) {
+                // A tick can be long. D-pad left that opens the radio wheel is no skip because R1 came a moment after it.
+                const bool alone = (b & (B_LEFT | B_RIGHT)) && !(with_r1 & b);
+                pad_press(b, alone ? held & ~B_R1 : held, PLAYSTATION);
+            }
         }
         const uint32_t down = held_now(now);
         if (down & B_L1) g_l1_at = now;
@@ -501,6 +523,7 @@ static void script() {
             hook.blockGameKey(g_open_key);
             hook.blockGameInput(BLOCK_PAD);
             let_go(now);
+            if (g_repeat && g_repeat_key != VK_BACK && (g_repeat == A_LIKE ? g_ui.focus != ON_KEYS : !repeats(g_repeat))) g_repeat = 0; // never turn a held key into a skip or a like
             if (g_repeat && now >= g_repeat_at) {
                 g_repeat_at = now + 90;
                 if (g_repeat_key == VK_BACK) { std::lock_guard<std::mutex> l(g_lock); if (!g_ui.query.empty()) g_ui.query.pop_back(); SetEvent(g_wake); }
@@ -545,9 +568,20 @@ static void start_player() {
         g_ui.radio = radio;
         g_ui.service = g_ui.choice = service;
     }
-    if (g_player) { CloseHandle(g_player); g_player = nullptr; }
+    if (g_player) { // the one before has ended, and presses from since then are old. Only whether music should play still counts
+        std::lock_guard<std::mutex> l(g_command_lock);
+        FmCommand sound = {};
+        auto keep = [&](const FmCommand &c) { if (kind_of(c.type) == CMD_PAUSE) sound = c; };
+        for (FmCommand c; fm_pull(g_shared, c);) keep(c);
+        for (; !g_unsent.empty(); g_unsent.pop()) keep(g_unsent.first());
+        g_some_unsent = false;
+        if (sound.type) fm_push(g_shared, sound);
+        CloseHandle(g_player);
+        g_player = nullptr;
+    }
     fm_begin(g_shared); // nobody else writes now: the player before this one has ended
     memset(&g_shared->state, 0, sizeof g_shared->state);
+    g_shared->state.volume = -1;
     fm_end(g_shared);
     std::wstring dir = g_mods + L"\\FlamingoFM", exe = dir + L"\\flamingo-player.exe";
     std::wstring line = L"\"" + exe + L"\" --game " + std::to_wstring(GetCurrentProcessId()) + L" --key " + g_key + L" --service " + std::to_wstring(service);
@@ -568,7 +602,7 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
-static int card_hints() { return pad::last ? PLAYSTATION : g_xpad_seen ? XBOX : KEYBOARD; }
+static int card_hints() { return !g_pad_open ? KEYBOARD : pad::last ? PLAYSTATION : g_xpad_seen ? XBOX : KEYBOARD; }
 
 static DWORD WINAPI window_thread(void *) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -585,33 +619,66 @@ static DWORD WINAPI window_thread(void *) {
     FmState *s = new FmState(), *spare = new FmState();
     {
         Painter paint;
+        paint.open_key = g_open_name;
+        // What the window shows now. The same again is not painted again.
+        struct { int kind = 0, hints = 0; LONG seq = 0; float scale = 0; bool told = false, chosen = false, named = false; Ui ui; } drawn;
+        POINT drawn_at = {};
+        BYTE drawn_alpha = 0;
         LONG seq = -1;
         uint32_t carded = 0;
         bool early = false, after_ad = false; // the card came before the song; an ad came in between
-        ULONGLONG card_from = 0, asked = 0;
-        bool shown = false, first = true, menu_paused = false;
+        ULONGLONG card_from = 0, asked = 0, unseen = 0; // unseen: since when the open panel could not be drawn
+        bool shown = false, first = true, menu_paused = false, menu_station = false; // menu_station: it was the station that was paused
         int menu_was = 0;
         const HANDLE waits[2] = {g_wake, g_state_event};
-        // The game's radio goes quiet in the map and the pause menu; so does this.
+        // The player ended by itself: it, or the browser in it, crashed or was closed for memory. While it is needed
+        // another one starts, each time after a longer wait if they don't last.
+        bool lost = false;
+        ULONGLONG again_at = 0;
+        int short_lived = 0;
+        auto ended = [] { return g_player && !player_running(); };
+        auto needed = [] { return g_listening || g_open; };
+        auto on_its_way = [] { const ULONGLONG t = g_play_asked; return t && GetTickCount64() - t < 10000; }; // a song that was asked for and may not play yet
+        // Is there music, or will there be after the menu? If not, nobody looks at the menu.
+        auto music = [&] { return g_listening || menu_paused || (g_shared->state.flags & F_PLAYING) || on_its_way(); };
+        // The game's radio goes quiet in the map and the pause menu; so does this, on the station or started from the panel.
         auto look_for_menu = [&] {
-            if (!g_listening) { g_menu = false; menu_paused = false; return; }
+            if (menu_paused && menu_station && !g_listening) menu_paused = false; // the station went off meanwhile
+            if (!music()) { g_menu = false; menu_was = 0; return; }
             const int m = radio::menu();
             if (m && m == menu_was && (m == 2) != g_menu) { // seen twice
                 g_menu = m == 2;
                 if (g_menu) { // also a song that is only on its way: it would start in the menu
-                    menu_paused = (g_shared->state.flags & F_PLAYING) || (g_play_asked && GetTickCount64() - g_play_asked < 10000);
+                    menu_paused = (g_shared->state.flags & F_PLAYING) || on_its_way();
+                    menu_station = g_listening;
                     if (menu_paused) command(CMD_PAUSE);
                 }
-                else if (menu_paused) command(CMD_RESUME);
+                else if (menu_paused) { menu_paused = false; command(CMD_RESUME); }
             }
             menu_was = m;
         };
         while (!g_stop) {
+            if (ended()) {
+                const ULONGLONG t = GetTickCount64();
+                if (!lost) {
+                    lost = true;
+                    say("the player ended by itself");
+                    short_lived = t - asked < 60000 ? std::min(short_lived + 1, 7) : 1;
+                    again_at = t + (1500ull << short_lived); // 3 seconds, up to 3 minutes
+                    g_play_asked = 0;
+                    fm_begin(g_shared); // it can't say any more that nothing plays
+                    g_shared->state.flags = 0;
+                    fm_end(g_shared);
+                }
+                if (needed() && t >= again_at) g_want_player = true;
+            }
             bool chosen;
             { std::lock_guard<std::mutex> l(g_lock); chosen = !choosing(g_ui); }
             if (chosen && g_want_player.exchange(false) && !player_running() && GetTickCount64() - asked > 3000) {
                 asked = GetTickCount64();
                 start_player();
+                if (lost && g_listening) { if (g_menu) menu_paused = menu_station = true; else g_resume = true; }
+                lost = false;
                 seq = -1;
                 carded = 0;
             }
@@ -651,18 +718,30 @@ static DWORD WINAPI window_thread(void *) {
                     alpha = (BYTE)(t < 200 ? 55 + t : t > 4000 ? (t < 4300 ? 255 - (t - 4000) * 255 / 300 : 0) : 255);
                 }
                 if (!window) window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, cls, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_self, nullptr);
-                if (r.bottom > 0 && window && (open ? paint.panel(u, *s, scale, now) : wheel ? paint.wheel_line(*s, card_hints(), radio::native_text, scale, chosen) : paint.card(*s, scale, chosen))) {
+                const int kind = open ? 1 : wheel ? 2 : 3, hints = card_hints();
+                const bool told = panel_told(*s, now), named = radio::native_text;
+                const bool same = shown && drawn.kind == kind && drawn.seq == seq && drawn.scale == scale && drawn.chosen == chosen &&
+                    (open ? !(s->flags & F_PLAYING) && drawn.told == told && drawn.ui == u : drawn.hints == hints && drawn.named == named); // while a song plays the panel's clock moves
+                const bool painted = same || (r.bottom > 0 && window && (open ? paint.panel(u, *s, scale, now) : wheel ? paint.wheel_line(*s, hints, named, scale, chosen) : paint.card(*s, hints, scale, chosen)));
+                if (!same) drawn.kind = 0;
+                if (painted) {
+                    if (!same) { drawn.kind = kind; drawn.hints = hints; drawn.seq = seq; drawn.scale = scale; drawn.told = told; drawn.chosen = chosen; drawn.named = named; drawn.ui = u; }
                     const float pw = open ? PANEL_W : wheel ? LINE_W : CARD_W, ph = open ? PANEL_H : wheel ? LINE_H : CARD_H;
                     SIZE size = {(LONG)lroundf(pw * scale), (LONG)lroundf(ph * scale)};
                     POINT at = {o.x + r.right - size.cx - (LONG)(36 * scale), o.y + (open ? (r.bottom - size.cy) / 2 : (LONG)(48 * scale))};
                     if (wheel) at = {o.x + (r.right - size.cx) / 2, o.y + (LONG)(LINE_Y * scale)};
                     POINT from = {0, 0};
                     BLENDFUNCTION b = {AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
-                    UpdateLayeredWindow(window, nullptr, &at, &size, paint.hdc(), &from, 0, &b, ULW_ALPHA);
+                    if (!same || alpha != drawn_alpha || at.x != drawn_at.x || at.y != drawn_at.y) UpdateLayeredWindow(window, nullptr, &at, &size, paint.hdc(), &from, 0, &b, ULW_ALPHA);
+                    drawn_at = at;
+                    drawn_alpha = alpha;
                     if (!shown) { ShowWindow(window, SW_SHOWNOACTIVATE); shown = true; }
                     if (first) { first = false; say("window shown"); }
                 }
                 // Moving time needs a repaint a second; the card fades in and out in short steps.
+                if (painted || !open) unseen = 0;
+                else if (!unseen) unseen = now;
+                else if (now - unseen > 2000) { unseen = 0; g_cannot_show = true; }
                 wait = card_from ? (now - card_from < 200 || now - card_from >= 3980 ? 33 : (DWORD)(4000 - (now - card_from))) : (s->flags & F_PLAYING) ? 1000 : 500;
             } else {
                 if (shown) { ShowWindow(window, SW_HIDE); shown = false; }
@@ -671,12 +750,13 @@ static DWORD WINAPI window_thread(void *) {
             MSG m;
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
             const ULONGLONG until = wait == INFINITE ? ~0ull : GetTickCount64() + wait;
-            for (;;) { // while our station is on, a glance at the menu ten times a second
+            for (;;) { // while there is music, a glance at the menu ten times a second
                 look_for_menu();
                 const ULONGLONG t = GetTickCount64();
                 if (t >= until) break;
+                if (ended() && (!lost || (needed() && t >= again_at))) break;
                 const DWORD left = until == ~0ull ? INFINITE : (DWORD)(until - t);
-                if (MsgWaitForMultipleObjects(2, waits, FALSE, g_listening ? std::min(left, (DWORD)100) : left, QS_ALLINPUT) != WAIT_TIMEOUT) break;
+                if (MsgWaitForMultipleObjects(2, waits, FALSE, music() ? std::min(left, (DWORD)100) : left, QS_ALLINPUT) != WAIT_TIMEOUT) break;
             }
         }
     }
@@ -689,7 +769,19 @@ static DWORD WINAPI window_thread(void *) {
 
 // ---- start and stop ----
 
+static HANDLE g_only; // held by the one copy that runs
+
+// VISE loads what is in mods too, from a copy of its own, so ViceHook's and VISE's would both run: two panels, two players.
+static bool only_one() {
+    wchar_t name[64];
+    swprintf(name, 64, L"Local\\FlamingoFM-only-%lu", GetCurrentProcessId());
+    g_only = CreateMutexW(nullptr, FALSE, name);
+    return g_only && GetLastError() != ERROR_ALREADY_EXISTS;
+}
+static void let_another() { if (g_only) CloseHandle(g_only); g_only = nullptr; }
+
 static void stop() { // ViceHook calls this before it unloads the plugin
+    let_another();
     // First every way in: keys, controller, radio.
     hook.keyboardHandlerUnregister(on_key);
     const bool closed = !g_pad_open || pad::stop();
@@ -718,16 +810,34 @@ static int key_from(const wchar_t *s) {
     return VK_F3;
 }
 
+static std::wstring name_of_key(int vk) {
+    if (vk >= VK_F1 && vk <= VK_F24) return L"F" + std::to_wstring(vk - VK_F1 + 1);
+    if (vk < 128 && iswalnum((wchar_t)vk)) return std::wstring(1, (wchar_t)vk);
+    wchar_t s[32] = {};
+    const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+    if (scan && GetKeyNameTextW((LONG)((scan & 0xFF) << 16 | ((scan & 0xFF00) || (vk >= VK_PRIOR && vk <= VK_DELETE) ? 1 << 24 : 0)), s, 32)) return s;
+    swprintf(s, 32, L"0x%02X", vk);
+    return s;
+}
+
 static bool set_up() {
     HMODULE h = GetModuleHandleW(L"ViceHook.dll");
     if (!h) return false;
 #define FIND(name) if (!(hook.name = (decltype(hook.name))(void *)GetProcAddress(h, #name))) return false
-    FIND(logLine); FIND(scriptRegister); FIND(scriptSetUnloadCallback); FIND(scriptWait); FIND(keyboardHandlerRegister);
-    FIND(keyboardHandlerUnregister); FIND(blockGameInput); FIND(blockGameKey); FIND(keyDownRaw);
+    // There are two lines of ViceHook: ViceMenu's, and the public one that Kerosene brings. Two functions have other names there.
+    if (!(hook.scriptSetUnloadCallback = (decltype(hook.scriptSetUnloadCallback))(void *)GetProcAddress(h, "scriptSetUnloadCallback")) &&
+        !(hook.scriptSetUnloadCallback = (decltype(hook.scriptSetUnloadCallback))(void *)GetProcAddress(h, "unloadHandlerRegister"))) return false;
+    if (!(hook.keyDownRaw = (decltype(hook.keyDownRaw))(void *)GetProcAddress(h, "keyDownRaw"))) {
+        if (!(key_is_down = (decltype(key_is_down))(void *)GetProcAddress(h, "keyIsDown"))) return false;
+        hook.keyDownRaw = [](int vk) { return key_is_down(vk) != FALSE; };
+    }
+    FIND(logLine); FIND(scriptRegister); FIND(scriptWait); FIND(keyboardHandlerRegister);
+    FIND(keyboardHandlerUnregister); FIND(blockGameInput); FIND(blockGameKey);
 #undef FIND
 #define FIND(name) radio::api.name = (decltype(radio::api.name))(void *)GetProcAddress(h, #name); if (!radio::api.name) g_radio = false
     FIND(getGameVersion); FIND(getGameBase); FIND(nativeExists); FIND(nativeInit); FIND(nativePush64); FIND(nativeCall);
 #undef FIND
+    if (!only_one()) { say("already running, so this second copy stays off"); return false; }
     radio::api.say = say;
     wchar_t path[MAX_PATH];
     DWORD n = GetModuleFileNameW(h, path, MAX_PATH);
@@ -745,6 +855,7 @@ static bool set_up() {
     g_start_early = on(L"start_with_game", L"off");
     GetPrivateProfileStringW(L"FlamingoFM", L"open_key", L"F3", v, 32, ini.c_str());
     g_open_key = key_from(v);
+    g_open_name = name_of_key(g_open_key);
     GetPrivateProfileStringW(L"FlamingoFM", L"service", L"", v, 32, ini.c_str());
     for (int i = 0; i < SERVICES; i++) if (!_wcsicmp(v, SERVICE_NAMES[i])) g_ui.service = g_ui.choice = i;
 
@@ -763,6 +874,7 @@ static bool set_up() {
     if (!g_shared || !g_quit_event || !g_command_event || !g_state_event || !g_wake) return false;
     g_shared->magic = FM_MAGIC;
     g_shared->version = FM_VERSION;
+    g_shared->state.volume = g_seen.volume = -1;
     g_want_player = g_start_early;
     return true;
 }
@@ -771,7 +883,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void *) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     g_self = self;
     DisableThreadLibraryCalls(self);
-    if (!set_up()) return TRUE;
+    if (!set_up()) { let_another(); return TRUE; }
     g_thread = CreateThread(nullptr, 0, window_thread, nullptr, 0, nullptr);
     hook.scriptSetUnloadCallback(self, stop);
     hook.keyboardHandlerRegister(on_key);

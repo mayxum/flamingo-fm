@@ -15,8 +15,8 @@ static std::atomic<bool> stop{false};
 static DWORD WINAPI writer(void *) { // every field says the same number, so that a torn copy shows
     static FmState s;
     for (uint32_t n = 1; !stop; n++) {
-        s.track_gen = n; s.count = (int32_t)n; memset(s.art, (int)(n & 0xFF), sizeof s.art);
-        fm_begin(&shared); memcpy(&shared.state, &s, sizeof s); fm_end(&shared);
+        s.track_gen = s.art_gen = s.items_gen = n; s.count = (int32_t)n; memset(s.art, (int)(n & 0xFF), sizeof s.art);
+        fm_write(&shared, s);
         if (n % 8 == 0) Sleep(0);
     }
     return 0;
@@ -42,6 +42,14 @@ int main() {
       want(all == L"pause search " && n == w.MOST + 2 && has, "the last pause and the last list stay, whatever else came"); }
     { int sent = 0; FmCommand c = {}; for (int i = 0; i < 40; i++) { c.arg = i; sent += fm_push(&shared, c); } int next = 0; bool order = true; for (; fm_pull(&shared, c); next++) order &= c.arg == next; want(sent == 32 && next == 32 && order && fm_push(&shared, c) && fm_pull(&shared, c), "a full line says so, and keeps its order"); }
     { shared.cmd_head = shared.cmd_tail = 0x7FFFFFFE; FmCommand c = {}; bool ok = true; for (int i = 0; i < 100; i++) { c.arg = i; ok &= fm_push(&shared, c) && fm_pull(&shared, c) && c.arg == i; } want(ok, "also after two thousand million commands"); }
+
+    puts("-- only what has changed is copied");
+    { static FmState from, a, b; LONG at = -1; memset(&shared.state, 0, sizeof shared.state); shared.seq = 0;
+      from.items_gen = from.art_gen = 1; from.count = 3; from.items[2].flags = 7; from.art[5] = 9; fm_write(&shared, from);
+      want(fm_read(&shared, a, b, at) && a.items[2].flags == 7 && a.art[5] == 9, "the first time all of it");
+      from.volume = 33; from.items[2].flags = 8; from.art[5] = 10; fm_write(&shared, from); want(fm_read(&shared, a, b, at) && a.volume == 33 && a.items[2].flags == 7 && a.art[5] == 9, "the rows and the cover stay when their numbers do");
+      from.items_gen++; fm_write(&shared, from); want(fm_read(&shared, a, b, at) && a.items[2].flags == 8 && a.art[5] == 9, "new rows"); from.art_gen++; fm_write(&shared, from); want(fm_read(&shared, a, b, at) && a.art[5] == 10, "a new cover");
+      from.count = 0; fm_write(&shared, from); from.count = 9999; from.items_gen++; fm_write(&shared, from); want(fm_read(&shared, a, b, at), "a count that is too high reads no further than the end"); }
 
     puts("-- reading while the player writes");
     static FmState to, spare, was;

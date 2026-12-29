@@ -10,6 +10,7 @@ const runs = t => (t?.runs || []).map(r => r.text).join('') || t?.simpleText || 
 // say so themselves: shuffle is the first of them, repeat the last. What is on, the queue knows in both.
 const mini = which => [...document.querySelectorAll('ytmusic-miniplayer ytmusic-wiz-player-controls button[aria-pressed]')].at(which);
 const likeButton = () => document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer #button-shape-like button') || document.querySelector('ytmusic-miniplayer like-button-view-model button');
+const isLiked = () => document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status') === 'LIKE' || (!bar() && likeButton()?.getAttribute('aria-pressed') === 'true');
 const queued = () => queueStore()?.getState?.().queue;
 function flip(name, button) { // shuffle or repeat
   const b = bar();
@@ -198,7 +199,7 @@ service = {
     // The queue knows the next song before the player has loaded it.
     const next = id && !own && !ad ? queue().find(i => i.vid === id) : null;
     return { playing: playing(), ad, pos: p.getCurrentTime?.(), dur: p.getDuration?.(), id,
-      liked: document.querySelector('ytmusic-player-bar ytmusic-like-button-renderer')?.getAttribute('like-status') === 'LIKE' || (!bar() && likeButton()?.getAttribute('aria-pressed') === 'true'),
+      liked: isLiked(),
       title: (own && meta.title) || data.title || next?.title, artist: (own && meta.artist) || data.author || next?.artist,
       art: ((own ? meta.artwork?.at(-1)?.src : next?.art) || '').replace(/=w\d+-h\d+/, '=w160-h160'),
       shuffle: bar()?.shuffleOn ?? queued()?.shuffleEnabled, repeat: Math.max(0, ['NONE', 'ALL', 'ONE'].indexOf(bar()?.repeatMode ?? queued()?.repeatMode)),
@@ -206,13 +207,20 @@ service = {
   },
   remember: id => kept.set('last', id + ' ' + (new URLSearchParams(location.search).get('list') || '')),
   isNow: i => i.now ?? (!!i.vid && i.vid === track),
-  volume: () => player()?.getVolume?.() ?? 0,
+  volume: () => player()?.getVolume?.() ?? null,
   setVolume: v => { const p = player(); if (kept.get('volume') !== null) p?.unMute?.(); p?.setVolume?.(v); },
   toggle: () => { if (!playing() || !player()?.getVideoData?.()?.video_id) return commands.resume(); stop(); return service.pause(); },
   next: () => player()?.nextVideo(),
   prev: () => player()?.previousVideo(),
   seekBy: s => { const p = player(); p?.seekTo(Math.max(0, p.getCurrentTime() + s), true); },
-  like: () => likeButton()?.click(),
+  like() {
+    if (!signedIn()) return told('Sign in to like songs');
+    const b = likeButton();
+    if (!b) return told('Play a song first');
+    const was = isLiked();
+    b.click();
+    told(was ? 'No longer in your likes' : 'Added to your likes');
+  },
   shuffle: () => flip('onShuffleButtonClick', mini(0)),
   repeat: () => flip('onRepeatButtonClick', mini(-1)),
   pause: () => { stopped = Date.now(); return player()?.pauseVideo?.(); },

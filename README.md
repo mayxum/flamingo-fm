@@ -21,7 +21,9 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 ## Compatibility and testing
 
-Flamingo FM targets LARP and VODKA installations with ViceHook. LARP 0.8.1 is the primary target, and this version has been tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
+The v0.2.0 beta adds support for the public ViceHook API (including the version bundled with Kerosene), guards against duplicate loading by VISE and ViceHook, and improves PlayStation controller press handling. These changes have passed simulated host tests; the beta still needs in-game testing.
+
+Flamingo FM targets LARP, VODKA and Tequila installations with ViceHook. Tequila 0.8.2 controller support has been tested with a simulated host, not in the game. LARP 0.8.1 is the primary target, with previous versions tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
 
 | Service | Testing status |
 | --- | --- |
@@ -37,7 +39,7 @@ I don't have an Apple Music subscription, so I would especially appreciate help 
 
 - Windows 10 or 11 with Microsoft Edge WebView2 Runtime.
 - GTA VI game version 1.0.2.1.
-- LARP or VODKA with ViceHook installed in its `mods` folder.
+- LARP, VODKA or Tequila with ViceHook installed in its `mods` folder.
 
 ### Setup
 
@@ -45,6 +47,7 @@ I don't have an Apple Music subscription, so I would especially appreciate help 
 2. Download `FlamingoFM.zip` from [Releases](https://github.com/mayxum/flamingo-fm/releases) and extract its contents into your runtime's `mods` folder. For development builds, see [GitHub Actions](https://github.com/mayxum/flamingo-fm/actions).
    - **LARP:** the `mods` folder next to the launcher.
    - **VODKA:** `%LOCALAPPDATA%\VODKA\mods`.
+   - **Tequila:** the `mods` folder next to the launcher. Tequila uses F3 itself, so set another `open_key` in `FlamingoFM.ini`, such as F6.
 3. Check that your `mods` folder contains the following:
 
 ```text
@@ -57,7 +60,7 @@ mods/
     └── web/
 ```
 
-4. Launch the game and press **F3** or **R1/RB + D-pad Down** to open the music player. Select your preferred service.
+4. Launch the game and press **F3** (or your configured `open_key`) or **R1/RB + D-pad Down** to open the music player. Select your preferred service.
 
 If Flamingo FM does not load on LARP, check that ViceHook is configured as the plugin host. Add the following setting under your existing `[overrides]` section in `lmb.toml` if it is not already present:
 
@@ -94,9 +97,11 @@ Inside the player:
 | Like | Square / X | L |
 | Change tab | L1 / R1 or LB / RB | Shift+Tab / Tab |
 | Repeat | Playback controls | R |
-| Shuffle | Playback controls | S |
+| Shuffle | Playback controls | U |
 
-\* Left and right also adjust volume, seek position or select controls depending on what is highlighted.
+\* In the song list, left and right skip one track per press. Holding them still repeats volume or seek adjustments when highlighted. Duplicate or queued skip commands may be ignored while a track change is in progress.
+
+Spotify unlike only acts when its page identifies Liked Songs unambiguously. If the page does not, or requires an unverified confirmation, Flamingo FM leaves the playlist selection alone. This new unlike path has not been tested with a live signed-in Spotify account.
 
 To switch services or manage your account, navigate up to the service names at the top of the player. Steering and triggers remain available while the panel is open. You can customize the open key and other preferences in `FlamingoFM.ini`.
 

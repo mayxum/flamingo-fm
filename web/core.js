@@ -29,12 +29,12 @@ const sign = s => [s.playing, s.ad, s.id, s.title, s.artist, s.art, s.dur > 0].j
 function report(s = service.now()) {
   if (!s) return;
   sent = sign(s);
-  if (volumeBack < 2) { // at the start, and again when the first song plays
+  if (volumeBack < 2 && service.volume() != null) { // only once the page can tell and set the volume
     volumeBack = s.playing ? 2 : 1;
     const was = kept.get('volume');
     if (was !== null && loud === null && service.volume() !== +was) service.setVolume(+was);
   }
-  send('state', s.playing ? 1 : 0, s.ad ? 1 : 0, (s.pos || 0).toFixed(2), (s.dur || 0).toFixed(2), Math.round(loud ?? service.volume()),
+  send('state', s.playing ? 1 : 0, s.ad ? 1 : 0, (s.pos || 0).toFixed(2), (s.dur || 0).toFixed(2), Math.round(loud ?? service.volume() ?? -1), // -1: not known
     s.liked ? 1 : 0, service.signedIn() ? 1 : 0, clean(s.id, 100), clean(s.title, 150), clean(s.artist, 150),
     s.shuffle ? 1 : 0, s.repeat || 0, s.preview ? 1 : 0, clean(s.debug, 80),
     wanted && !s.playing && !s.ad && s.id && s.title ? 1 : 0); // it is about to play
@@ -73,7 +73,7 @@ async function sendArt(src) {
 // Quieter while someone talks. The normal volume is kept, also if this ends early.
 function duck(on) {
   if (on === (loud !== null)) return;
-  if (on) { loud = service.volume(); kept.set('volume', loud); service.setVolume(Math.round(loud * 0.4)); }
+  if (on) { loud = service.volume() ?? null; if (loud === null) return; kept.set('volume', loud); service.setVolume(Math.round(loud * 0.4)); }
   else { const v = loud; loud = null; service.setVolume(v); }
 }
 
@@ -204,12 +204,23 @@ function lines(p, words) { // a text, cut to the panel's width
 
 // ---- commands ----
 const wrong = e => { told(service.why?.(e) || 'That did not work'); log(e); };
+// One press, one song. While the page is still busy with a skip, the same one again is left out: a press can come twice,
+// and when the game leaves the page no time, presses pile up and would all count at once. Nobody presses twice in a quarter of a second.
+let skipping = null; // the last skip: which way, when, from which song and from where in it
+function skip(way) {
+  wanted = true; // a skip starts the next song, also after a pause
+  const s = service.now() || {}, l = skipping, t = Date.now();
+  if (l && l.way === way && (t - l.at < 250 || (t - l.at < 3000 && s.id === l.id && (s.pos || 0) >= l.pos))) { send('log', `skip ${way}: left out, ${t - l.at} ms after the last`); return; }
+  skipping = { way, at: t, id: s.id, pos: s.pos || 0 }; // going back within a song only starts it again: then the place in it is lower
+  send('log', `skip ${way}, ${Math.round(s.pos || 0)} s into the song`);
+  return service[way]();
+}
 const commands = {
   toggle: () => service.toggle(),
-  next: () => { wanted = true; return service.next(); }, // a skip starts the next song, also after a pause
-  prev: () => { wanted = true; return service.prev(); },
+  next: () => skip('next'),
+  prev: () => skip('prev'),
   seekby: a => service.seekBy(+a),
-  volume: a => { kept.set('volume', +a); if (loud !== null) loud = +a; return service.setVolume(loud !== null ? Math.round(loud * 0.4) : +a); },
+  volume: a => { if (service.volume() == null || !Number.isFinite(+a) || +a < 0 || +a > 100) return; kept.set('volume', +a); if (loud !== null) loud = +a; return service.setVolume(loud !== null ? Math.round(loud * 0.4) : +a); },
   like: () => service.like(),
   shuffle: async () => { await service.shuffle(); setTimeout(requeue, 600); },
   repeat: () => service.repeat(),

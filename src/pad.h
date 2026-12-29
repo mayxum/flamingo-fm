@@ -1,10 +1,10 @@
-// PlayStation controllers. VODKA and LARP read them themselves, so ViceHook never
+// PlayStation controllers. VODKA, LARP and Tequila read them themselves, so ViceHook never
 // sees their buttons. This looks at each report as they receive it: it notes the
 // buttons, and clears the ones the panel is using before they look. It opens
 // no device and adds no thread. DS4Windows' virtual controller works the same.
 //
 // It changes three entries of an import table, in memory only: the program's own, or
-// that of larp_runtime.dll, which does the reading since LARP 0.9.
+// that of larp_runtime.dll (LARP since 0.9) or tequila_native.dll (Tequila), which do the reading there.
 #pragma once
 #include <windows.h>
 #include <stdint.h>
@@ -27,6 +27,7 @@ static std::atomic<uint32_t> with_r1{0};      // d-pad buttons that mean somethi
 static std::atomic<ULONGLONG> script_tick{0}; // if the script stops, nothing is hidden
 // Set here:
 static std::atomic<uint32_t> down{0}, pressed{0};
+static std::atomic<uint32_t> pressed_with_r1{0}; // of those pressed, the ones that came while R1 was down
 static std::atomic<ULONGLONG> last{0}; // when the last report came
 
 typedef BOOL(WINAPI *ReadFn)(HANDLE, void *, DWORD, DWORD *, OVERLAPPED *);
@@ -87,6 +88,7 @@ static void take(Read &r, uint8_t *d, DWORD n) {
     const uint32_t fresh = now & ~r.seen;
     r.seen = now;
     down = now;
+    if (fresh && (now & B_R1)) pressed_with_r1 |= fresh; // before the next line: who sees the press sees this too
     if (fresh) pressed |= fresh;
     last = t;
 
@@ -180,7 +182,7 @@ static bool swap(void **slot, void *from, void *to) {
 }
 
 static bool start() {
-    for (HMODULE m : {GetModuleHandleW(nullptr), GetModuleHandleW(L"larp_runtime.dll")}) {
+    for (HMODULE m : {GetModuleHandleW(nullptr), GetModuleHandleW(L"larp_runtime.dll"), GetModuleHandleW(L"tequila_native.dll")}) {
         if (!m) continue;
         slot_read = import_slot(m, "ReadFile");
         slot_result = import_slot(m, "GetOverlappedResult");

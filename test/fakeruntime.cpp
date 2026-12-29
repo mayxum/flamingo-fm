@@ -1,4 +1,4 @@
-// Stands in for larp_runtime.dll: since LARP 0.9 the controller is read from there, not from the program.
+// Stands in for larp_runtime.dll, and under its other name for tequila_native.dll: since LARP 0.9, and in Tequila, the controller is read from there, not from the program.
 #include <windows.h>
 #define OUT extern "C" __declspec(dllexport)
 OUT BOOL WINAPI rt_read(HANDLE f, void *d, DWORD n, DWORD *got, OVERLAPPED *ov) { return ReadFile(f, d, n, got, ov); }

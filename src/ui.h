@@ -37,6 +37,10 @@ struct Ui {
     std::wstring query;
     int hints = KEYBOARD; // whose buttons to name
     int radio = 0;        // 0 no radio part, 1 not on our station, 2 on it
+    bool operator==(const Ui &o) const { // before is not on the picture
+        return focus == o.focus && tab == o.tab && row == o.row && top == o.top && key == o.key && control == o.control && service == o.service && choice == o.choice &&
+            hints == o.hints && radio == o.radio && query == o.query;
+    }
 };
 enum { KEY_COLS = 10, KEY_COUNT = 40 };
 static const wchar_t KEYS[] = L"1234567890qwertyuiopasdfghjkl\'zxcvbnm-.&"; // the on-screen keyboard
@@ -52,6 +56,7 @@ static inline bool has_box(const Ui &u, const FmState &s) { return !choosing(u) 
 static inline int rows_shown(const Ui &u, const FmState &s) { return ROWS - (has_box(u, s) || in_page(u, s) ? 1 : 0); }
 // The library shows one "Sign in" row until an account is linked.
 static inline bool sign_in_row(const Ui &u, const FmState &s) { return !choosing(u) && u.tab == VIEW_LIBRARY && !in_page(u, s) && !(s.flags & F_SIGNED_IN) && (s.flags & F_READY); }
+static inline bool panel_told(const FmState &s, ULONGLONG now) { return s.told[0] && now - s.told_tick < 3000; } // a word from the player, for a moment
 static inline int list_count(const Ui &u, const FmState &s) { return choosing(u) ? SERVICES : sign_in_row(u, s) ? 1 : s.view == u.tab ? s.count : 0; }
 
 class Painter {
@@ -146,8 +151,9 @@ class Painter {
         });
     }
     // The button for something, dark on white as the game draws them, or a key's name.
-    enum { K_CROSS, K_CIRCLE, K_SQUARE, K_TRIANGLE, K_L1, K_R1, K_LEFT, K_RIGHT, K_OPTIONS, K_UP_DOWN, K_MENU, K_R3 };
-    static const wchar_t *button_name(int hints, int k) {
+    enum { K_CROSS, K_CIRCLE, K_SQUARE, K_TRIANGLE, K_L1, K_R1, K_LEFT, K_RIGHT, K_OPTIONS, K_UP_DOWN, K_MENU, K_R3, K_OPEN };
+    const wchar_t *button_name(int hints, int k) const {
+        if (k == K_OPEN) return open_key.c_str();
         static const wchar_t *const keys[] = {L"Enter", L"Esc", L"L", L"Space", L"Shift Tab", L"Tab", L"\u2190", L"\u2192", L"Enter", L"\u2191\u2193", L"M", L"V"};
         static const wchar_t *const xbox[] = {L"A", L"B", L"X", L"Y", L"LB", L"RB", nullptr, nullptr, L"Menu", nullptr, L"Menu", L"RS"};
         static const wchar_t *const ps[] = {nullptr, nullptr, nullptr, nullptr, L"L1", L"R1", nullptr, nullptr, L"Options", nullptr, L"Options", L"R3"};
@@ -295,6 +301,7 @@ class Painter {
 
 public:
     static const uint32_t WHITE = 0xFFFFFF, INK = 0x0D0C11, HEAD = 0x25242F;
+    std::wstring open_key = L"F3"; // what the key that opens the panel is called
     HDC hdc() const { return dc; }
     const void *pixels() const { return bits; }
 
@@ -323,8 +330,8 @@ public:
             }
         }
         shift(STATUS_H);
-        const bool told = s.told[0] && now - s.told_tick < 3000;
-        const wchar_t *const status = told ? s.told : u.focus == ON_SERVICE ? (u.choice == u.service ? L"Your account" : L"Switch to this service") : s.flags & F_NO_RUNTIME ? L"Not available" : s.flags & F_BROKEN ? L"The website has changed" : !ready ? L"Starting" :
+        const bool told = panel_told(s, now);
+        const wchar_t *const status = told ? s.told : u.focus == ON_SERVICE ? (u.choice == u.service ? L"Your account" : L"Switch to this service") : s.flags & F_NO_RUNTIME ? L"Not available" : s.flags & F_BROKEN ? L"The website has changed" : s.flags & F_ASKS ? L"One more step" : !ready ? L"Starting" :
             has && (s.flags & F_PREVIEW) ? (s.flags & F_SIGNED_IN ? L"Preview. A subscription plays it all" : L"Preview. Sign in for full songs") : u.radio == 2 ? L"On your radio" : u.radio == 1 ? L"Radio is on another station" : s.flags & F_SIGNED_IN ? L"Account linked" : L"Not signed in";
         text(status, L, 29, W, 16, WHITE, told ? 1 : 0.6f, false, t->look == MIRRORED ? LEFT : RIGHT);
 
@@ -335,13 +342,14 @@ public:
         std::wstring sub = has ? s.artist : ready ? L"Pick something below" : std::wstring(L"Opening ") + t->name;
         if (s.flags & F_NO_RUNTIME) { title = L"Can't start"; sub = L"Microsoft Edge WebView2 is missing"; }
         else if (s.flags & F_BROKEN) { title = L"Not working today"; sub = L"Look for a newer version"; }
+        else if (s.flags & F_ASKS) { title = L"The website has a question"; sub = L"Go up to the service's name and select it"; }
         else if (s.flags & F_LOAD_FAILED) { title = L"No connection"; sub = L"Trying again soon"; }
         text(title, tx, 58, tw, 25, WHITE);
         text(ad ? L"Ad" : sub, tx, 89, tw, 20, mirrored && has && !ad ? accent : WHITE, mirrored ? 1 : 0.7f);
         bool f = u.focus == ON_VOLUME;
         text(L"Volume", tx, 134, 60, 17, WHITE, f ? 1 : 0.6f);
         bar(tx + 58, 146, tw - 58 - 36, std::clamp(s.volume, 0, 100) / 100.f, f);
-        text(std::to_wstring(s.volume), tx + tw - 34, 134, 34, 17, WHITE, f ? 1 : 0.6f, false, RIGHT);
+        text(s.volume < 0 ? L"" : std::to_wstring(s.volume), tx + tw - 34, 134, 34, 17, WHITE, f ? 1 : 0.6f, false, RIGHT);
 
         // Position
         float at = s.pos;
@@ -355,7 +363,7 @@ public:
         const float y = 231, cx = PANEL_W / 2, apart = W / CONTROLS;
         const bool here = u.focus == ON_CONTROLS;
         static const int does[CONTROLS] = {-1, K_LEFT, K_TRIANGLE, K_RIGHT, -1, K_SQUARE};
-        const wchar_t *const names[CONTROLS] = {s.shuffle ? L"Shuffle on" : L"Shuffle off", L"Back", playing ? L"Pause" : L"Play", L"Skip",
+        const wchar_t *const names[CONTROLS] = {s.shuffle ? L"Shuffle on" : L"Shuffle off", L"Previous", playing ? L"Pause" : L"Play", L"Next",
             s.repeat == REPEAT_ONE ? L"Repeat song" : s.repeat ? L"Repeat all" : L"Repeat off", s.liked && has ? L"Liked" : L"Like"};
         for (int i = 0; i < CONTROLS; i++) {
             const float x = L + apart * (i + .5f);
@@ -387,7 +395,7 @@ public:
             }
             if (here) { if (on) text(names[i], x - 60, y + 23, 120, 16, WHITE, 1, false, CENTRE); }
             else if (u.focus != ON_KEYS && does[i] >= 0 && !((i == C_PREV || i == C_NEXT) && u.focus != ON_LIST && u.focus != ON_BOX)) button(u.hints, does[i], x, y + 33, 9);
-            else if (u.focus != ON_KEYS && u.hints == KEYBOARD && does[i] < 0) key_cap(i == C_SHUFFLE ? L"S" : L"R", x, y + 33, 9);
+            else if (u.focus != ON_KEYS && u.hints == KEYBOARD && does[i] < 0) key_cap(i == C_SHUFFLE ? L"U" : L"R", x, y + 33, 9);
         }
         box(L, 281, W, 1, 0, WHITE, 0.2f);
 
@@ -476,7 +484,7 @@ public:
     }
 
     // A new song.
-    bool card(const FmState &s, float scale, bool chosen = true) {
+    bool card(const FmState &s, int hints, float scale, bool chosen = true) {
         if (!begin((int)lroundf(CARD_W * scale), (int)lroundf(CARD_H * scale), scale)) return false;
         box(0, 0, CARD_W, CARD_H, 0, INK, 0.78f);
         const bool has = s.flags & F_HAS_TRACK;
@@ -485,7 +493,7 @@ public:
         else logo(0, 0, CARD_H);
         text(L"Flamingo FM", CARD_H + 14, 9, tw, 16, WHITE, 0.6f);
         text(has ? s.title : chosen ? L"Starting" : L"Pick your music", CARD_H + 14, 29, tw, 23, WHITE);
-        text(has ? s.artist : chosen ? L"Your music is on its way" : L"Open the panel to choose a service", CARD_H + 14, 58, tw, 18, WHITE, 0.75f);
+        text(has ? std::wstring(s.artist) : chosen ? L"Your music is on its way" : L"Press " + (hints == KEYBOARD ? open_key : hints == XBOX ? L"RB + d-pad down" : L"R1 + d-pad down") + L" to choose", CARD_H + 14, 58, tw, 18, WHITE, 0.75f);
         return end();
     }
 
@@ -499,9 +507,9 @@ public:
         if (!named && has) {
             text(s.title, 0, 40, LINE_W, 22, WHITE, 1, false, CENTRE, true);
             text(s.artist, 0, 68, LINE_W, 22, WHITE, 1, false, CENTRE, true);
-        } else if (!has) text(!chosen ? L"Browse to pick your music service" : failed ? L"Not available right now" : L"Starting your music", 0, 40, LINE_W, 22, WHITE, 1, false, CENTRE, true);
-        if (hints == KEYBOARD) return end();
-        hint_line(hints, cx, 124, {{K_SQUARE, L"Previous"}, {K_CIRCLE, L"Next"}, {K_UP_DOWN, L"Volume " + std::to_wstring(s.volume)}, {K_TRIANGLE, L"Browse"}}, 13, 21, true);
+        } else if (!has) text(!chosen ? L"Browse to pick your music service" : failed ? L"Not available right now" : s.flags & F_ASKS ? L"One more step: press Browse" : L"Starting your music", 0, 40, LINE_W, 22, WHITE, 1, false, CENTRE, true);
+        if (hints == KEYBOARD) { hint_line(hints, cx, 124, {{K_OPEN, L"Browse"}}, 13, 21, true); return end(); }
+        hint_line(hints, cx, 124, {{K_SQUARE, L"Previous"}, {K_CIRCLE, L"Next"}, {K_UP_DOWN, s.volume < 0 ? L"Volume" : L"Volume " + std::to_wstring(s.volume)}, {K_TRIANGLE, L"Browse"}}, 13, 21, true);
         return end();
     }
 

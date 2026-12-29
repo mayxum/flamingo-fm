@@ -119,7 +119,9 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   await tell('shuffle'); want(now()[11] === '0' && !kept.shuffleEnabled, 'and off');
   const modes = []; for (let i = 0; i < 3; i++) { await tell('repeat'); modes.push(now()[12]); }
   want(modes.join() === '1,2,0', 'repeat all, one, off');
-  await tell('like'); want(now()[6] === '1', 'like');
+  await tell('like'); want(now()[6] === '1' && out.some(m => m[0] === 'told' && m[1] === 'Added to your likes'), 'like');
+  await tell('like'); want(now()[6] === '0' && out.some(m => m[0] === 'told' && m[1] === 'No longer in your likes'), 'and taken back');
+  signed = false; await tell('like'); want(!likes.on && out.some(m => m[0] === 'told' && m[1] === 'Sign in to like songs'), 'signed out: a like asks for an account'); signed = true;
   newBar = false;
   // A song still loads when the pause comes: its start is stopped. A skip after a pause does start the next one.
   pressed.length = 0; const begins = () => heard.playing.forEach(f => f({}));
@@ -146,6 +148,18 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   mp.nextVideo = () => pressed.push('next'); pressed.length = 0;
   await tell('pause'); await tell('next'); begins();
   want(pressed.join() === 'pause,next', 'a skip after a pause plays');
+  // One press, one song.
+  let at = 40, id = 'b'; Object.assign(mp, { getCurrentTime: () => at, getVideoData: () => ({ video_id: id, title: 'Song ' + id }) });
+  await wait(3100); mp.nextVideo = () => pressed.push('next'); mp.previousVideo = () => pressed.push('prev');
+  pressed.length = 0; hear({ data: 'next' }); hear({ data: 'next' }); hear({ data: 'next' });
+  want(pressed.join() === 'next', 'three skips at once, before the song has changed: one song');
+  id = 'c'; at = 0; await wait(100); hear({ data: 'next' }); want(pressed.join() === 'next', 'nor does one that comes a tenth of a second later'); await wait(200); hear({ data: 'next' }); want(pressed.join() === 'next,next', 'the next song is there: a skip counts again');
+  hear({ data: 'prev' }); want(pressed.join() === 'next,next,prev', 'the other way counts at once');
+  id = 'b'; at = 40; await wait(300); hear({ data: 'prev' }); at = 0.2; await wait(300); hear({ data: 'prev' });
+  want(pressed.join() === 'next,next,prev,prev,prev', 'back to the start of the song, then to the one before');
+  await wait(3100); pressed.length = 0; hear({ data: 'next' }); await wait(3100); hear({ data: 'next' });
+  want(pressed.join() === 'next,next', 'a skip that did nothing does not block for long');
+  Object.assign(mp, real);
   await tell('back');
   await tell('volume', 35);
   want(store['flamingo-volume'] === '35' && volume === 35, 'the volume is kept');

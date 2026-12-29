@@ -70,7 +70,7 @@ async function open({ signed, config = true, slow = 150, store = {}, old = false
   const big = d.querySelector('[data-testid="control-button-playpause"]');
   const plays = on => { if (old) media.playbackState = on ? 'playing' : 'paused'; else big.querySelector('path').setAttribute('d', on ? PAUSE : PLAY); w.playing = on; big.disabled = false; };
   const load = name => {
-    d.getElementById('bar').innerHTML = `<div data-testid="now-playing-widget${old ? '' : '-v2'}"><a data-testid="context-item-link">${name}</a><a href="/artist/x">Artist</a><button role="switch" aria-checked="false">ban</button><button aria-checked="false">like</button></div>`;
+    d.getElementById('bar').innerHTML = `<div data-testid="now-playing-widget${old ? '' : '-v2'}"><a data-testid="context-item-link" href="/track/${name.replace(/\W/g, '')}">${name}</a><a href="/artist/x">Artist</a><button role="switch" aria-checked="false">ban</button><button aria-checked="false" aria-haspopup="menu" aria-controls="menu">like</button></div>`;
     plays(true);
   };
   d.addEventListener('click', e => {
@@ -81,6 +81,18 @@ async function open({ signed, config = true, slow = 150, store = {}, old = false
     if (b?.id === 'own') setTimeout(load, late, words1(d));
     if (b?.dataset.testid === 'more-button') setTimeout(() => d.body.insertAdjacentHTML('beforeend', '<div id="menu">' + ['Add to queue', 'Go to artist', 'Share', 'Report'].map(t => `<button role="menuitem">${t}</button>`).join('') + '</div>'), 50);
     if (b?.dataset.testid === 'control-button-playpause') plays(!w.playing);
+    // Like: a saved song opens the list of playlists it is in. A playlist can copy the Liked Songs picture.
+    const heart = d.querySelector('#bar button[aria-checked]:not([role])'), line = e.target.closest('[role="menuitemcheckbox"]');
+    if (b && b === heart) {
+      if (b.getAttribute('aria-checked') !== 'true') b.setAttribute('aria-checked', 'true');
+      else {
+        const rows = w.unlikeRows ?? '<div role="menuitemcheckbox" data-uri="spotify:playlist:p1" aria-checked="true">My list</div>' +
+          `<div role="menuitemcheckbox" ${w.noPicture ? '' : 'data-uri="spotify:collection:tracks"'} aria-checked="true">${w.noPicture ? '' : '<img src="https://x/liked-songs-64.png">'}Kept</div>`;
+        const show = () => d.body.insertAdjacentHTML('beforeend', '<div id="menu" role="menu">' + rows + '</div>');
+        if (w.unlikeDelay) setTimeout(show, w.unlikeDelay); else show();
+      }
+    }
+    if (line) { line.setAttribute('aria-checked', 'false'); if (line.textContent === 'Kept' && !w.unlikeStaged) heart.setAttribute('aria-checked', 'false'); }
     if (b?.dataset.testid === 'control-button-shuffle') b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true');
     // Shuffle: 0 off, 1 on, 2 smart. Its colour is all it shows. With a menu, choosing what is on turns it off.
     const mix = n => { w.mixed = n; const m = d.getElementById('mix'); m.className = 'encore-internal-color-text-' + (n ? 'bright-accent' : 'subdued'); m.setAttribute('aria-label', 'Zufall ' + n); };
@@ -179,6 +191,12 @@ const parts = {
     p.clicks.length = 0;
     await p.tell(300, 'like');
     want(p.clicks.join() === 'like' && p.said() === 'Added to your liked songs', 'like');
+    p.clicks.length = 0; p.w.noPicture = true;
+    await p.tell(3000, 'like');
+    want(p.clicks.join() === 'like' && p.said() === 'Spotify did not take it out', 'a list whose lines cannot be told apart: no playlist is touched');
+    p.d.getElementById('menu')?.remove(); p.clicks.length = 0; p.w.noPicture = false;
+    await p.tell(1500, 'like');
+    want(p.clicks.join() === 'like,Kept' && p.said() === 'No longer in your liked songs' && !p.d.getElementById('menu'), 'and taken back, only from the liked songs');
     await p.tell(1500, 'menu', 1);
     want(p.names() === 'Add to queue,Go to artist' && p.page().depth === '2', 'a song\'s menu, without what makes no sense here');
     p.clicks.length = 0;
@@ -186,6 +204,56 @@ const parts = {
     want(p.clicks.at(-1) === 'Add to queue' && p.said() === 'Done' && p.page().depth === '1', 'added to the queue, and back at the list');
     await p.tell(1200, 'view', 2);
     want(p.names() === 'Song q1,Song q2', 'queue');
+    p.close();
+  },
+  async lateVolume() {
+    const p = await open({ signed: true, store: { volume: '30' } });
+    const bar = p.d.querySelector('[data-testid="volume-bar"]'), parent = bar.parentNode;
+    bar.remove();
+    await wait(500);
+    await p.tell(400, 'volume', 55);
+    want(p.state()?.[5] === '-1' && p.w.localStorage.getItem('flamingo-volume') === '30', 'unknown volume cannot overwrite the saved one');
+    await p.tell(900, 'search', '', 'first'); await p.tell(1200, 'play', 0);
+    parent.append(bar); await wait(1500);
+    want(Math.abs(bar.querySelector('input').value - 0.3) < 0.001, 'the saved volume is restored when the control arrives after playback');
+    p.close();
+  },
+  async unlikeSafety() {
+    const p = await open({ signed: true });
+    await wait(500);
+    await p.tell(900, 'search', '', 'first'); await p.tell(1200, 'play', 0); await p.tell(300, 'like');
+    const heart = p.d.querySelector('#bar button[aria-checked]:not([role])');
+    const row = (identity, checked = 'true', name = 'Kept') => `<div role="menuitemcheckbox" ${identity ? `data-uri="${identity}"` : ''} ${checked ? `aria-checked="${checked}"` : ''}><img src="https://misc.scdn.co/liked-songs/liked-songs-64.png">${name}</div>`;
+    const collection = 'spotify:collection:tracks';
+    for (const [rows, what] of [
+      [row('spotify:playlist:copy', 'true', 'Liked Songs'), 'a playlist with the same name and picture'],
+      [row(collection) + row(collection), 'two possible Liked Songs entries'],
+      [row(collection, ''), 'no explicit checked state'],
+      [row(collection, 'false'), 'Liked Songs already unchecked'],
+      [row(collection).replace('role=', 'aria-disabled="true" role='), 'a disabled entry'],
+      [row(collection).replace('</div>', row('spotify:playlist:copy') + '</div>'), 'a nested playlist checkbox'],
+    ]) {
+      p.w.unlikeRows = rows; p.clicks.length = 0;
+      await p.tell(400, 'like');
+      want(p.clicks.join() === 'like' && heart.getAttribute('aria-checked') === 'true' && p.said() === 'Spotify did not take it out', what + ': no row is pressed');
+    }
+    p.d.body.insertAdjacentHTML('beforeend', '<div id="menu" role="menu">' + row(collection) + '</div>');
+    p.clicks.length = 0; await p.tell(400, 'like');
+    want(!p.clicks.length && p.said() === 'Spotify did not take it out', 'an existing popup is not used or opened again');
+    p.d.getElementById('menu').remove();
+    heart.removeAttribute('aria-haspopup'); p.clicks.length = 0; await p.tell(400, 'like');
+    want(!p.clicks.length, 'a checked button with unknown behaviour is not pressed');
+    heart.setAttribute('aria-haspopup', 'menu');
+    p.w.unlikeRows = row(collection) + '<button data-encore-id="buttonPrimary">Done</button>';
+    p.w.unlikeStaged = true; p.clicks.length = 0;
+    await p.tell(2600, 'like');
+    want(p.clicks.join() === 'like,Kept' && p.said() === 'Spotify did not take it out', 'a generic confirmation is never pressed');
+    p.w.unlikeStaged = false; p.w.unlikeDelay = 200; p.clicks.length = 0;
+    await p.tell(50, 'like');
+    // A different recording can have the same title and artist.
+    p.d.querySelector('[data-testid="context-item-link"]').setAttribute('href', '/track/other');
+    await wait(500);
+    want(p.clicks.join() === 'like' && heart.getAttribute('aria-checked') === 'true', 'a changed track ID cancels the removal');
     p.close();
   },
   async rightSong() {

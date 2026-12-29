@@ -219,7 +219,7 @@ static bool wheel_open() {
 
 // Script thread, some 20 times a second.
 static bool want_logo = true;
-static Now look() {
+static Now look(bool playing) { // playing: music of ours that was started from the panel counts as well
     static int tries, dressed; // dressed: 0 not yet, 1 name and songs, -1 no more to try
     static bool gave_up;
     Now now;
@@ -265,7 +265,7 @@ static Now look() {
         api.say(s);
     }
     static const bool can_hear = api.nativeExists(N_SPEECH);
-    now.speech = now.listening && can_hear && yes(call<uint32_t>(N_SPEECH, (uint64_t)0));
+    now.speech = (now.listening || playing) && can_hear && yes(call<uint32_t>(N_SPEECH, (uint64_t)0));
     return now;
 }
 
