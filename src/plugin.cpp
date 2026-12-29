@@ -355,6 +355,8 @@ static void on_key(DWORD vk, WORD, BYTE scan, BOOL, BOOL alt, BOOL again, BOOL u
     if (const uint32_t b = xbox_button(vk)) {
         if (up) { g_xpad &= ~b; return; }
         if (g_xpad & b) return;
+        // Newer ViceHooks tell of a PlayStation controller's buttons as well. pad.h has those already, and a press counts once.
+        if (GetTickCount64() - pad::last < 500) return;
         g_xpad |= b;
         g_xpad_seen = true;
         const bool was = g_open;
@@ -723,7 +725,19 @@ static DWORD WINAPI window_thread(void *) {
 
 // ---- start and stop ----
 
+static HANDLE g_only; // held by the one copy that runs
+
+// VISE loads what is in mods too, from a copy of its own, so ViceHook's and VISE's would both run: two panels, two players.
+static bool only_one() {
+    wchar_t name[64];
+    swprintf(name, 64, L"Local\\FlamingoFM-only-%lu", GetCurrentProcessId());
+    g_only = CreateMutexW(nullptr, FALSE, name);
+    return g_only && GetLastError() != ERROR_ALREADY_EXISTS;
+}
+static void let_another() { if (g_only) CloseHandle(g_only); g_only = nullptr; }
+
 static void stop() { // ViceHook calls this before it unloads the plugin
+    let_another();
     // First every way in: keys, controller, radio.
     hook.keyboardHandlerUnregister(on_key);
     const bool closed = !g_pad_open || pad::stop();
@@ -779,6 +793,7 @@ static bool set_up() {
 #define FIND(name) radio::api.name = (decltype(radio::api.name))(void *)GetProcAddress(h, #name); if (!radio::api.name) g_radio = false
     FIND(getGameVersion); FIND(getGameBase); FIND(nativeExists); FIND(nativeInit); FIND(nativePush64); FIND(nativeCall);
 #undef FIND
+    if (!only_one()) { say("already running, so this second copy stays off"); return false; }
     radio::api.say = say;
     wchar_t path[MAX_PATH];
     DWORD n = GetModuleFileNameW(h, path, MAX_PATH);
@@ -824,7 +839,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void *) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     g_self = self;
     DisableThreadLibraryCalls(self);
-    if (!set_up()) return TRUE;
+    if (!set_up()) { let_another(); return TRUE; }
     g_thread = CreateThread(nullptr, 0, window_thread, nullptr, 0, nullptr);
     hook.scriptSetUnloadCallback(self, stop);
     hook.keyboardHandlerRegister(on_key);

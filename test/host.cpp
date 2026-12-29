@@ -53,7 +53,15 @@ static void report(const BYTE *d, DWORD size) { // as at vodka.exe+0x1244fdd
 }
 enum { UP = 0, RIGHT = 2, DOWN = 4, LEFT = 6, NONE = 8, SQ = 0x10, X_ = 0x20, O = 0x40, TR = 0x80, L1 = 0x100, R1 = 0x200, R2 = 0x800, OPT = 0x2000, R3 = 0x8000 };
 static int game_sees; // the buttons left in the report
-static void hold(int hat, int b = 0, int n = 4) { BYTE d[64] = {1, 10, 20, 30, 40}; for (int i = 7; i < 64; i++) d[i] = (BYTE)i; d[5] = (BYTE)(hat | (b & 0xF0)); d[6] = (BYTE)(b >> 8); report(d, 64); game_sees = got[5] | got[6] << 8; for (int i = 0; i < 64; i++) if (i != 5 && i != 6 && got[i] != d[i]) want(false, "the rest of the report is untouched"); ticks(n); }
+static bool told_too; // newer ViceHooks tell the plugin of a PlayStation controller's buttons as well
+static void tell(int hat, int b) {
+    static const int vk[16] = {0xCB, 0xCE, 0xCC, 0xCD, 0xC5, 0xC3, 0xC4, 0xC6, 0xC8, 0xC7, 0, 0, 0, 0xCF, 0, 0xD2}; // up right down left, square cross circle triangle, L1 R1, options, R3
+    static const int from[9] = {1, 3, 2, 6, 4, 12, 8, 9, 0}; static int was;
+    KH k = *var<KH>("t_key"); const int now = from[hat] | (b & 0xF0) | (b & 0xFF00);
+    if (told_too && k) for (int i = 0; i < 16; i++) if (vk[i] && ((now ^ was) >> i & 1)) k(vk[i], 1, 0, 0, 0, !(now >> i & 1), !(now >> i & 1));
+    was = now;
+}
+static void hold(int hat, int b = 0, int n = 4) { BYTE d[64] = {1, 10, 20, 30, 40}; for (int i = 7; i < 64; i++) d[i] = (BYTE)i; d[5] = (BYTE)(hat | (b & 0xF0)); d[6] = (BYTE)(b >> 8); report(d, 64); tell(hat, b); game_sees = got[5] | got[6] << 8; for (int i = 0; i < 64; i++) if (i != 5 && i != 6 && got[i] != d[i]) want(false, "the rest of the report is untouched"); ticks(n); }
 static void tap(int hat, int b = 0) { hold(hat, b); hold(NONE); }
 
 // ---- the radio ----
@@ -150,7 +158,11 @@ static bool loaded(uint32_t returns, uint64_t key) { uint64_t what[2] = {0, key}
 static void tune_car(bool ours) { *(void **)(receiver + 0x1C0) = ours ? stations_now()[22] : stations[5]; }
 static void slow(int ms) { ticks(ms / 10); }
 
-static HMODULE load() { HMODULE a = LoadLibraryW(L"FlamingoFM.asi"); if (!a) { printf("no asi %lu\n", GetLastError()); exit(1); } fib = CreateFiber(1 << 20, run, 0); return a; }
+static HMODULE load() { HMODULE a = LoadLibraryW(L"FlamingoFM.asi"); if (!a) { printf("no asi %lu\n", GetLastError()); exit(1); } fib = CreateFiber(1 << 20, run, 0);
+    // VISE loads a copy of what is in mods as well
+    void *const script = *var<void *>("t_script"), *const keys = *var<void *>("t_key"); CopyFileW(L"FlamingoFM.asi", L"again.asi", FALSE);
+    want(LoadLibraryW(L"again.asi") && *var<void *>("t_script") == script && *var<void *>("t_key") == keys, "a second copy stays off");
+    return a; }
 int main(int, char **argv) {
     const std::string part = !argv[1] ? "" : !strcmp(argv[1], "runtime") || !strcmp(argv[1], "tequila") ? "pad" : argv[1];
     DeleteFileW(L"FlamingoFM/commands.txt"); DeleteFileW(L"FlamingoFM.ini");
@@ -171,6 +183,7 @@ int main(int, char **argv) {
     want(!height(), "nothing shown, nothing started"); sent("", "no commands");
 
     if (part == "pad") {
+    told_too = true;
     puts("-- controller");
     hold(NONE, R1); want(game_sees == (NONE | R1), "R1 alone reaches the game"); hold(DOWN, R1); want(game_sees == (NONE | R1), "R1 + d-pad down: the game doesn't get the d-pad"); want(opens(), "the panel is open");
     hold(DOWN, R1); want(game_sees == NONE, "held buttons stay hidden"); hold(NONE); commands();
