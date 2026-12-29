@@ -29,6 +29,7 @@ static struct {
     bool (*keyDownRaw)(int);
     void (*logLine)(const char *);
 } hook;
+static BOOL (*key_is_down)(int); // the public ViceHook's keyDownRaw
 enum { BLOCK_KEYBOARD = 1, BLOCK_PAD = 2 };
 
 static HMODULE g_self;
@@ -765,8 +766,15 @@ static bool set_up() {
     HMODULE h = GetModuleHandleW(L"ViceHook.dll");
     if (!h) return false;
 #define FIND(name) if (!(hook.name = (decltype(hook.name))(void *)GetProcAddress(h, #name))) return false
-    FIND(logLine); FIND(scriptRegister); FIND(scriptSetUnloadCallback); FIND(scriptWait); FIND(keyboardHandlerRegister);
-    FIND(keyboardHandlerUnregister); FIND(blockGameInput); FIND(blockGameKey); FIND(keyDownRaw);
+    // There are two lines of ViceHook: ViceMenu's, and the public one that Kerosene brings. Two functions have other names there.
+    if (!(hook.scriptSetUnloadCallback = (decltype(hook.scriptSetUnloadCallback))(void *)GetProcAddress(h, "scriptSetUnloadCallback")) &&
+        !(hook.scriptSetUnloadCallback = (decltype(hook.scriptSetUnloadCallback))(void *)GetProcAddress(h, "unloadHandlerRegister"))) return false;
+    if (!(hook.keyDownRaw = (decltype(hook.keyDownRaw))(void *)GetProcAddress(h, "keyDownRaw"))) {
+        if (!(key_is_down = (decltype(key_is_down))(void *)GetProcAddress(h, "keyIsDown"))) return false;
+        hook.keyDownRaw = [](int vk) { return key_is_down(vk) != FALSE; };
+    }
+    FIND(logLine); FIND(scriptRegister); FIND(scriptWait); FIND(keyboardHandlerRegister);
+    FIND(keyboardHandlerUnregister); FIND(blockGameInput); FIND(blockGameKey);
 #undef FIND
 #define FIND(name) radio::api.name = (decltype(radio::api.name))(void *)GetProcAddress(h, #name); if (!radio::api.name) g_radio = false
     FIND(getGameVersion); FIND(getGameBase); FIND(nativeExists); FIND(nativeInit); FIND(nativePush64); FIND(nativeCall);
