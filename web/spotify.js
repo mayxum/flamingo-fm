@@ -271,27 +271,42 @@ const choose = (it, name, inner) => alone(async () => { // opened again, because
   under.find(x => words(x) === inner)?.click();
 });
 
-// The button of a song that is kept opens a list of the playlists it is in. Which line is Liked Songs only its picture tells
-// in every language; without that nothing is pressed, because it could be a playlist.
-async function unlike() {
-  const until = async (n, ok) => { for (let i = 0; i < n && !ok(); i++) await sleep(100); return ok(); };
-  const id = service.now().id, still = () => service.now().id === id; // another song may start meanwhile
-  const on = () => likeButton()?.getAttribute('aria-checked') === 'true';
-  const line = () => all('[role="menuitemcheckbox"], [role="checkbox"], [role="option"], [role="menuitem"], li, label')
-    .filter(e => e.querySelector('img[src*="liked-songs"]') && !e.closest('nav, main, [data-testid="now-playing-bar"]')).findLast(e => !e.querySelector('li, [role="menuitem"], [role="menuitemcheckbox"], [role="option"]'));
-  likeButton().click();
-  await until(20, () => line() || !on());
-  const e = still() && on() && line(), box = e && (e.matches('[aria-checked]') ? e : e.querySelector('[aria-checked], input[type="checkbox"]') || e);
-  if (box && (box.getAttribute('aria-checked') ?? String(box.checked ?? true)) === 'true') {
-    const dialog = e.closest('[role="dialog"], [role="menu"], [data-tippy-root], form');
-    box.click();
-    await sleep(200);
-    if (on()) dialog?.querySelector('button[data-encore-id="buttonPrimary"]')?.click(); // "Done"
-    await until(20, () => !on());
-  }
-  if (line()) shut();
-  if (!still()) return;
-  told(on() ? 'Spotify did not take it out' : 'No longer in your liked songs');
+// A saved-song button can open a list of playlists, not just Liked Songs. Names and artwork
+// can be copied by a playlist. Only an explicit collection identity on a checked entry in
+// the button's own newly opened popup is safe. Unknown page layouts are left alone.
+let unliking = false;
+async function unlike(b) {
+  if (unliking) return;
+  const failed = () => told('Spotify did not take it out');
+  const song = () => $('context-item-link', widget() || document)?.getAttribute('href')?.replace(/^\/intl-[a-z-]+/i, '');
+  const id = song(), name = service.now().id, ask = asks;
+  const still = () => !!name && song() === id && service.now().id === name && asks === ask && likeButton() === b;
+  const popupId = b.getAttribute('aria-controls');
+  const popup = () => popupId && document.getElementById(popupId);
+  // Do not press a checked button that might directly remove from some other collection.
+  if (!id || !/^\/track\/\w+$/.test(id) || !popupId || !/^(true|menu|dialog)$/.test(b.getAttribute('aria-haspopup')) || popup() || !usable(b)) return failed();
+  const entries = p => all('[role="menuitemcheckbox"], [role="checkbox"], input[type="checkbox"]', p).filter(e =>
+    e.getAttribute('data-uri') === 'spotify:collection:tracks');
+  unliking = true;
+  try {
+    b.click();
+    for (let i = 0; i < 20 && still() && !popup(); i++) await sleep(100);
+    const p = popup();
+    if (!still() || b.getAttribute('aria-checked') !== 'true' || !p || all('[id]').filter(e => e.id === popupId).length !== 1 ||
+        !p.matches('[role="menu"], [role="dialog"]') || p.closest('[hidden], [aria-hidden="true"]')) return failed();
+    const rows = entries(p), e = rows.length === 1 && rows[0];
+    if (!e || !usable(e) || e.closest('[role="menu"], [role="dialog"]') !== p || e.querySelector('[role="menuitemcheckbox"], [role="checkbox"], input[type="checkbox"]') ||
+        e.closest('[hidden], [aria-hidden="true"], [aria-disabled="true"]') ||
+        (e.matches('input[type="checkbox"]') ? !e.checked : e.getAttribute('aria-checked') !== 'true')) {
+      shut(); return failed();
+    }
+    e.click();
+    // Never submit a generic confirmation button: it may commit other playlist changes.
+    for (let i = 0; i < 20 && still() && b.getAttribute('aria-checked') === 'true' && popup() === p; i++) await sleep(100);
+    const removed = still() && b.getAttribute('aria-checked') === 'false';
+    if (still() && popup() === p) shut();
+    if (still()) told(removed ? 'No longer in your liked songs' : 'Spotify did not take it out');
+  } finally { unliking = false; }
 }
 
 service = {
@@ -330,8 +345,9 @@ service = {
   like() {
     if (!signedIn()) return told('Sign in to like songs');
     const b = likeButton();
-    if (!b) return;
-    if (b.getAttribute('aria-checked') === 'true') return unlike();
+    if (!usable(b) || unliking) return;
+    if (b.getAttribute('aria-checked') === 'true') return unlike(b);
+    if (b.getAttribute('aria-checked') !== 'false') return told('Spotify did not change your likes');
     b.click();
     told('Added to your liked songs');
   },

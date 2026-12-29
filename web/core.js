@@ -29,7 +29,7 @@ const sign = s => [s.playing, s.ad, s.id, s.title, s.artist, s.art, s.dur > 0].j
 function report(s = service.now()) {
   if (!s) return;
   sent = sign(s);
-  if (volumeBack < 2) { // at the start, and again when the first song plays
+  if (volumeBack < 2 && service.volume() != null) { // only once the page can tell and set the volume
     volumeBack = s.playing ? 2 : 1;
     const was = kept.get('volume');
     if (was !== null && loud === null && service.volume() !== +was) service.setVolume(+was);
@@ -209,7 +209,7 @@ const commands = {
   next: () => { wanted = true; return service.next(); }, // a skip starts the next song, also after a pause
   prev: () => { wanted = true; return service.prev(); },
   seekby: a => service.seekBy(+a),
-  volume: a => { kept.set('volume', +a); if (loud !== null) loud = +a; return service.setVolume(loud !== null ? Math.round(loud * 0.4) : +a); },
+  volume: a => { if (service.volume() == null || !Number.isFinite(+a) || +a < 0 || +a > 100) return; kept.set('volume', +a); if (loud !== null) loud = +a; return service.setVolume(loud !== null ? Math.round(loud * 0.4) : +a); },
   like: () => service.like(),
   shuffle: async () => { await service.shuffle(); setTimeout(requeue, 600); },
   repeat: () => service.repeat(),

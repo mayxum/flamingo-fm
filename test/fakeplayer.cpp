@@ -7,7 +7,7 @@ int wmain(int, wchar_t **a) {
     fm_name(n, 96, a[4], L"command"); HANDLE c = OpenEventW(SYNCHRONIZE, 0, n);
     fm_name(n, 96, a[4], L"state"); HANDLE e = OpenEventW(EVENT_MODIFY_STATE, 0, n);
     fm_name(n, 96, a[4], L"quit"); HANDLE waits[2] = {OpenEventW(SYNCHRONIZE, 0, n), c};
-    static FmState t; t.flags = F_READY | F_SIGNED_IN | F_HAS_TRACK; t.volume = 50; t.dur = 200; t.track_gen = 1; t.list_gen = 5; t.count = 12; wcscpy(t.title, L"Test"); wcscpy(t.artist, L"Band");
+    static FmState t; t.flags = F_READY | F_SIGNED_IN | F_HAS_TRACK; t.service = _wtoi(a[6]); t.volume = 50; t.dur = 200; t.track_gen = 1; t.list_gen = 5; t.count = 12; wcscpy(t.title, L"Test"); wcscpy(t.artist, L"Band");
     for (int i = 0; i < 12; i++) swprintf(t.items[i].title, 96, L"Item %d", i);
     FILE *f = fopen("commands.txt", "a");
     auto pub = [&] { t.pos_tick = GetTickCount64(); t.items_gen++; fm_write(s, t); SetEvent(e); };
@@ -25,6 +25,7 @@ int wmain(int, wchar_t **a) {
             if (k.type == CMD_BACK) page(t.depth - 1, rows[t.depth - 1]);
             if (k.type == CMD_SHUFFLE) t.shuffle ^= 1;
             if (k.type == CMD_REPEAT) t.repeat = (t.repeat + 1) % 3;
+            if (k.type == CMD_SERVICE) t.service = k.arg;
             if (GetFileAttributesW(L"unknown") != INVALID_FILE_ATTRIBUTES) t.volume = -1; else if (t.volume < 0) t.volume = 50; // the page has not said its volume
             if (k.type == CMD_VOLUME) t.volume = k.arg;
             if (GetFileAttributesW(L"slow") != INVALID_FILE_ATTRIBUTES && (k.type == CMD_NEXT || k.type == CMD_DUCK)) { // a skip: its name is known, the song still loads. Speech starts: an ad plays. Speech ends: the song

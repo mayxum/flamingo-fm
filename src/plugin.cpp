@@ -197,7 +197,7 @@ static void to_volume() {
 }
 
 static void louder(int d) {
-    if (g_seen.volume < 0) return; // not known yet: a guess would become the saved volume
+    if (g_seen.volume < 0 || g_seen.service != g_ui.service) return; // not known for this service yet
     const int was = g_seen.volume, step = was > 20 || (was == 20 && d > 0) ? 5 : 2; // finer where the ear hears more
     g_seen.volume = std::clamp(was + d * step, 0, 100); // here too, so that a held key keeps counting before the player answers
     command(CMD_VOLUME, g_seen.volume);
@@ -513,7 +513,7 @@ static void script() {
             hook.blockGameKey(g_open_key);
             hook.blockGameInput(BLOCK_PAD);
             let_go(now);
-            if (g_repeat && g_repeat_key != VK_BACK && g_repeat != A_LIKE && !repeats(g_repeat)) g_repeat = 0; // the selection has moved to where it would skip
+            if (g_repeat && g_repeat_key != VK_BACK && (g_repeat == A_LIKE ? g_ui.focus != ON_KEYS : !repeats(g_repeat))) g_repeat = 0; // never turn a held key into a skip or a like
             if (g_repeat && now >= g_repeat_at) {
                 g_repeat_at = now + 90;
                 if (g_repeat_key == VK_BACK) { std::lock_guard<std::mutex> l(g_lock); if (!g_ui.query.empty()) g_ui.query.pop_back(); SetEvent(g_wake); }
