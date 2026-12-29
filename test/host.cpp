@@ -226,7 +226,7 @@ int main(int, char **argv) {
     puts("-- radio, in a car"); commands();
     for (int i = 0; i < 100 && height(); i++) slow(100); // on a slow machine the panel closes before it has seen the song start, and then its card is right
     g_seated = 1; g_car_on = 1; g_index = 5; slow(300); sent("13 0 0 ;", "another station: started-by-hand music makes way");
-    g_index = 22; g_retune = 1; slow(200); sent("", "retuning: not yet"); g_retune = 0; slow(300); sent("12 0 0 ;", "our station: plays"); want(gone(), "a song that was on already: no card");
+    g_index = 22; g_retune = 1; slow(200); sent("", "retuning: not yet"); g_retune = 0; slow(300); sent("12 0 0 ;", "our station: plays"); want(gone(), "a song that was on already: no card"); g_retune = 1; slow(600); g_retune = 0; slow(300); sent("", "retuning with our station on already: plays on");
     g_speech = 1; slow(150); g_speech = 0; sent("14 1 0 ;", "quieter while someone talks"); slow(900); sent("14 0 0 ;", "and back"); slow(200); want(height() == 92, "the next song: a card");
     menu_app[0x3A] = 2; slow(500); sent("13 0 0 ;", "pause menu: pauses"); menu_app[0x3A] = 0; slow(500); sent("12 0 0 ;", "back in the game: plays");
     { FILE *f = fopen("FlamingoFM/loading", "w"); fclose(f); } menu_app[0x3A] = 2; slow(500); menu_app[0x3A] = 0; slow(500); sent("13 0 0 ;12 0 0 ;", "again, but the song takes a while"); menu_app[0x3A] = 2; slow(500); sent("13 0 0 ;", "pause menu before the song has started: it does not start in there"); DeleteFileW(L"FlamingoFM/loading"); menu_app[0x3A] = 0; slow(500); sent("12 0 0 ;", "and plays after it");
