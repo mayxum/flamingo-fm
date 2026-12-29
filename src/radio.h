@@ -253,15 +253,17 @@ static Now look(bool playing) { // playing: music of ours that was started from 
     const bool car = seated && !phones && index != NO_STATION && car_on(ped);
     now.wheel = wheel_open();
     now.tuned = index == place && (phones || seated);
-    now.listening = index == place && !retuning && (phones || car);
+    // Getting into a car, the game can retune for a few seconds with our station already on: that is no reason to pause.
+    static bool heard;
+    heard = now.listening = index == place && (!retuning || heard) && (phones || car);
     now.other = index < MOST - 1 && index != place && !retuning && (phones || car);
 
     static uint32_t was = ~0u;
-    const uint32_t is = index | seated << 8 | phones << 9 | car << 10 | now.wheel << 11;
+    const uint32_t is = index | seated << 8 | phones << 9 | car << 10 | now.wheel << 11 | retuning << 12;
     if (is != was) { // short, and only on a change: it tells what the game reports if something is off
         was = is;
         char s[120];
-        snprintf(s, sizeof s, "radio: station %u, seated %d, headphones %d, car radio %d, wheel %d", index, seated, phones, car, now.wheel);
+        snprintf(s, sizeof s, "radio: station %u, seated %d, headphones %d, car radio %d, wheel %d, retuning %d", index, seated, phones, car, now.wheel, retuning);
         api.say(s);
     }
     static const bool can_hear = api.nativeExists(N_SPEECH);

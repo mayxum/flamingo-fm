@@ -2,7 +2,7 @@
 
 Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spotify and Apple Music into the game. Browse your library, search for songs and control playback without leaving the game.
 
-[Download](https://github.com/mayxum/flamingo-fm/releases) · [Report a bug](https://github.com/mayxum/flamingo-fm/issues/new/choose)
+[Download latest release](https://github.com/mayxum/flamingo-fm/releases/latest) · [Report a bug](https://github.com/mayxum/flamingo-fm/issues/new/choose)
 
 > **Apple Music is in beta:** full playback with a subscription has not been tested yet. YouTube Music and Spotify have been tested in-game on LARP.
 
@@ -21,9 +21,9 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 ## Compatibility and testing
 
-The v0.2.0 beta adds support for the public ViceHook API (including the version bundled with Kerosene), guards against duplicate loading by VISE and ViceHook, and improves PlayStation controller press handling. These changes have passed simulated host tests; the beta still needs in-game testing.
+Version 0.2.0 adds support for the public ViceHook API (including the version bundled with Kerosene), guards against duplicate loading by VISE and ViceHook, improves PlayStation controller press handling, and fixes playback interruptions when the game retunes to Flamingo FM. The developer reports a successful Tequila gameplay session with the updated mod. Other runtime and controller combinations still need testing.
 
-Flamingo FM targets LARP, VODKA and Tequila installations with ViceHook. Tequila 0.8.2 controller support has been tested with a simulated host, not in the game. LARP 0.8.1 is the primary target, with previous versions tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
+Flamingo FM targets LARP, VODKA and Tequila installations with ViceHook. Tequila controller support has passed simulated host tests; the updated mod has also been used in a Tequila gameplay session. LARP 0.8.1 is the primary target, with previous versions tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
 
 | Service | Testing status |
 | --- | --- |
