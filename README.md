@@ -21,7 +21,7 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 ## Compatibility and testing
 
-Flamingo FM targets LARP and VODKA installations with ViceHook. LARP 0.8.1 is the primary target, and this version has been tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
+Flamingo FM targets LARP, VODKA and Tequila installations with ViceHook. On Tequila 0.8.2 the controller code has only been tested outside the game so far. LARP 0.8.1 is the primary target, and this version has been tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
 
 | Service | Testing status |
 | --- | --- |
@@ -37,7 +37,7 @@ I don't have an Apple Music subscription, so I would especially appreciate help 
 
 - Windows 10 or 11 with Microsoft Edge WebView2 Runtime.
 - GTA VI game version 1.0.2.1.
-- LARP or VODKA with ViceHook installed in its `mods` folder.
+- LARP, VODKA or Tequila with ViceHook installed in its `mods` folder.
 
 ### Setup
 
@@ -45,6 +45,7 @@ I don't have an Apple Music subscription, so I would especially appreciate help 
 2. Download `FlamingoFM.zip` from [Releases](https://github.com/mayxum/flamingo-fm/releases) and extract its contents into your runtime's `mods` folder. For development builds, see [GitHub Actions](https://github.com/mayxum/flamingo-fm/actions).
    - **LARP:** the `mods` folder next to the launcher.
    - **VODKA:** `%LOCALAPPDATA%\VODKA\mods`.
+   - **Tequila:** the `mods` folder next to the launcher. Tequila uses F3 itself, so set another `open_key` in `FlamingoFM.ini`, such as F6.
 3. Check that your `mods` folder contains the following:
 
 ```text
@@ -94,7 +95,7 @@ Inside the player:
 | Like | Square / X | L |
 | Change tab | L1 / R1 or LB / RB | Shift+Tab / Tab |
 | Repeat | Playback controls | R |
-| Shuffle | Playback controls | S |
+| Shuffle | Playback controls | U |
 
 \* Left and right also adjust volume, seek position or select controls depending on what is highlighted.
 

@@ -8,7 +8,7 @@
 #include "../src/shared.h"
 #include "../src/radio.h" // for its table of code checks
 #ifdef RUNTIME // as LARP 0.9: this program does not import the reads itself
-static HMODULE runtime() { static HMODULE m = LoadLibraryW(L"larp_runtime.dll"); return m; }
+static HMODULE runtime() { static HMODULE m = LoadLibraryW(RUNTIME); return m; }
 #define ReadFile ((BOOL(WINAPI *)(HANDLE, void *, DWORD, DWORD *, OVERLAPPED *))(void *)GetProcAddress(runtime(), "rt_read"))
 #define GetOverlappedResultEx ((BOOL(WINAPI *)(HANDLE, OVERLAPPED *, DWORD *, DWORD, BOOL))(void *)GetProcAddress(runtime(), "rt_result_ex"))
 #endif
@@ -152,7 +152,7 @@ static void slow(int ms) { ticks(ms / 10); }
 
 static HMODULE load() { HMODULE a = LoadLibraryW(L"FlamingoFM.asi"); if (!a) { printf("no asi %lu\n", GetLastError()); exit(1); } fib = CreateFiber(1 << 20, run, 0); return a; }
 int main(int, char **argv) {
-    const std::string part = !argv[1] ? "" : !strcmp(argv[1], "runtime") ? "pad" : argv[1];
+    const std::string part = !argv[1] ? "" : !strcmp(argv[1], "runtime") || !strcmp(argv[1], "tequila") ? "pad" : argv[1];
     DeleteFileW(L"FlamingoFM/commands.txt"); DeleteFileW(L"FlamingoFM.ini");
     if (part != "first") { FILE *f = fopen("FlamingoFM.ini", "w"); fputs("[FlamingoFM]\nservice = youtube\n", f); fclose(f); } setvbuf(stdout, 0, _IONBF, 0);
     LoadLibraryW(L"hid.dll");
@@ -178,6 +178,7 @@ int main(int, char **argv) {
     hold(NONE, R2); want(game_sees == (NONE | R2), "R2 still drives"); hold(NONE);
     tap(NONE, TR); sent("1 0 0 ;", "triangle: play or pause"); tap(NONE, SQ); sent("6 0 0 ;", "square: like");
     tap(RIGHT); tap(LEFT); sent("2 0 0 ;3 0 0 ;", "right, left: next, previous");
+    hold(RIGHT); for (int i = 0; i < 100; i++) hold(RIGHT, 0, 1); hold(NONE); sent("2 0 0 ;", "right, held in the list: one song, not a row of them");
     tap(UP); tap(UP); tap(UP); tap(NONE, X_); tap(RIGHT); tap(NONE, X_); tap(RIGHT); tap(NONE, X_); tap(RIGHT); tap(RIGHT); tap(NONE, X_); sent("1 0 0 ;2 0 0 ;16 0 0 ;6 0 0 ;", "up from the top, the buttons: play, skip, repeat, like");
     for (int i = 0; i < 6; i++) tap(LEFT); tap(NONE, X_); tap(RIGHT); tap(NONE, X_); sent("15 0 0 ;3 0 0 ;", "at the left: shuffle, back");
     tap(UP); tap(LEFT); sent("4 -10 0 ;", "up again: back 10 seconds"); tap(UP); tap(RIGHT); sent("5 55 0 ;", "up again: volume, right is louder"); tap(DOWN); tap(DOWN); tap(DOWN);
@@ -205,6 +206,10 @@ int main(int, char **argv) {
     want(!textures && !picture(0x15BE97C, station::LOGO), "no logo before the game's own are loaded"); game_logos(); slow(1200);
     want(textures == 1 && !g_failed && corner == 0xFF161214 && middle == 0xFFFFFFFF, "the logo is made once"); { const uint64_t e = picture(0x15BE97C, station::LOGO); want(e && *(uint64_t *)e == 0x0009000000000010 && picture(0x4037A2D, station::LOGO) == e, "the wheel finds it"); }
     want(!picture(0x1000000, station::LOGO) && picture(0x15BE97C, 0x5555) == (uint64_t)&game_picture, "nothing else does, and other pictures are the game's"); want(loaded(0x13B88DC, station::LOGO) && !loaded(0x1000000, station::LOGO) && loaded(0x13B88DC, 0x5555) && !loaded(0x13B88DC, 1), "and it counts as loaded");
+    puts("-- music started from the panel"); commands();
+    menu_app[0x3A] = 2; slow(500); sent("13 0 0 ;", "pause menu: pauses"); menu_app[0x3A] = 0; slow(500); sent("12 0 0 ;", "back in the game: plays");
+    g_speech = 1; slow(150); g_speech = 0; sent("14 1 0 ;", "quieter while someone talks"); slow(900); sent("14 0 0 ;", "and back");
+    key(VK_F3); opens(); key(VK_SPACE); key(VK_ESCAPE); slow(300); commands(); menu_app[0x3A] = 2; slow(500); menu_app[0x3A] = 0; slow(500); sent("", "paused by hand: the menu changes nothing"); key(VK_F3); opens(); key(VK_SPACE); key(VK_ESCAPE); slow(300);
     puts("-- radio, in a car"); commands();
     for (int i = 0; i < 100 && height(); i++) slow(100); // on a slow machine the panel closes before it has seen the song start, and then its card is right
     g_seated = 1; g_car_on = 1; g_index = 5; slow(300); sent("13 0 0 ;", "another station: started-by-hand music makes way");
@@ -220,7 +225,7 @@ int main(int, char **argv) {
     hold(NONE, L1); hold(NONE, L1); g_wheel = 1; hold(NONE, L1, 20); want(!height(), "L1's wheel: nothing of ours"); hold(NONE, L1 | SQ); want(game_sees == (NONE | L1 | SQ), "square heals"); hold(NONE, L1); hold(NONE, L1 | TR); want(game_sees == (NONE | L1 | TR), "triangle is the game's"); hold(NONE, L1); hold(UP, L1 | O); want(game_sees == (UP | L1 | O), "circle and the d-pad too"); hold(NONE, L1); sent("", "and the music goes on as it was"); want(!height(), "no panel either");
     hold(NONE, 0, 20); hold(NONE, SQ); want(game_sees == (NONE | SQ), "still so while that wheel closes"); hold(NONE); g_wheel = 0; slow(300); sent("", "nothing for the music");
     hold(NONE, L1); hold(NONE); hold(LEFT, 0, 20); g_wheel = 1; hold(LEFT, 0, 20); hold(LEFT, L1, 20); want(height() == 152, "L1 inside the radio wheel changes the station: our buttons stay"); hold(LEFT, SQ); hold(LEFT); sent("3 0 0 ;", "and work"); g_wheel = 0; hold(NONE); slow(300);
-    g_wheel = 1; slow(300); want(height() == 152, "radio wheel: our buttons under it"); hold(LEFT, SQ); want(game_sees == LEFT, "square hidden, d-pad left stays"); hold(LEFT); hold(LEFT, O); hold(LEFT); sent("3 0 0 ;2 0 0 ;", "square, circle: previous, next"); slow(200); want(song() == "Song 5/Band", "the next song's name");
+    g_wheel = 1; slow(300); want(height() == 152, "radio wheel: our buttons under it"); hold(LEFT, SQ); want(game_sees == LEFT, "square hidden, d-pad left stays"); hold(LEFT); hold(LEFT, O); hold(LEFT); sent("3 0 0 ;2 0 0 ;", "square, circle: previous, next"); slow(200); want(song() == "Song 6/Band", "the next song's name");
     hold(7); want(game_sees == LEFT, "d-pad up hidden, left stays"); hold(LEFT); hold(5); want(game_sees == LEFT, "down too"); hold(LEFT); sent("5 55 0 ;5 50 0 ;", "up, down: volume");
     for (int i = 0; i < 9; i++) hold(5, 0, 8); hold(LEFT); { ticks(6); std::string g = commands(); want(g.find("5 45 0 ;5 40 0 ;5 35 0 ;") == 0, "held: it keeps going"); if (bad) printf("        got %s\n", g.c_str()); } slow(300); sent("", "and stops");
     hold(LEFT, TR); want(game_sees == LEFT, "triangle hidden"); ticks(10); want(height() == 776, "triangle opens the panel"); hold(LEFT); want(game_sees == NONE, "the game sees the wheel's button let go"); g_wheel = 0; hold(NONE); sent("", "nothing else happened"); tap(NONE, O); ticks(20); want(!height(), "closed");
@@ -242,7 +247,10 @@ int main(int, char **argv) {
 
     if (part == "keys") {
     puts("-- keyboard"); commands();
-    key(VK_F3); want(opens(), "F3 opens"); commands(); key(VK_TAB); key(VK_SPACE); key(VK_RIGHT); sent("8 1 0 ;1 0 0 ;2 0 0 ;", "tab, space, right"); key('S'); key('R'); key('M'); sent("15 0 0 ;16 0 0 ;", "S, R: shuffle, repeat; M: no menu on a playlist here"); key('V'); key(VK_RIGHT); key('V'); key(VK_RIGHT); sent("5 55 0 ;2 0 0 ;", "V: the volume, and back"); key(VK_TAB); key(VK_TAB); key('L'); key('V'); key(VK_BACK); key('O'); key(VK_SPACE); key('X'); key(VK_BACK); key('A'); key(VK_RETURN); sent("8 2 0 ;8 3 0 ;7 0 0 lo a;", "typing in the search box"); key(VK_ESCAPE); ticks(20); want(!height(), "esc closes");
+    key(VK_F3); want(opens(), "F3 opens"); commands(); key(VK_TAB); key(VK_SPACE); key(VK_RIGHT); sent("8 1 0 ;1 0 0 ;2 0 0 ;", "tab, space, right"); key('S'); sent("", "S brakes, and does nothing here"); want(!var<unsigned char>("t_blocked")['S'], "and the game gets it"); key('U'); key('R'); key('M'); sent("15 0 0 ;16 0 0 ;", "U, R: shuffle, repeat; M: no menu on a playlist here"); key('V'); key(VK_RIGHT); key('V'); key(VK_RIGHT); sent("5 55 0 ;2 0 0 ;", "V: the volume, and back"); key(VK_TAB); key(VK_TAB); key('L'); key('V'); key(VK_BACK); key('O'); key(VK_SPACE); key('X'); key(VK_BACK); key('A'); key(VK_RETURN); sent("8 2 0 ;8 3 0 ;7 0 0 lo a;", "typing in the search box"); key(VK_ESCAPE); ticks(20); want(!height(), "esc closes");
+
+    puts("-- a volume that is not known yet"); { FILE *f = fopen("FlamingoFM/unknown", "w"); fclose(f); } key(VK_F3); opens(); key(VK_SPACE); key(VK_SPACE); slow(200); commands(); key('V'); key(VK_RIGHT); key(VK_LEFT); sent("", "nothing is guessed"); DeleteFileW(L"FlamingoFM/unknown"); key(VK_SPACE); slow(200); commands(); key(VK_RIGHT); sent("5 55 0 ;", "known again: it changes"); key(VK_LEFT); key('V'); key(VK_SPACE); key(VK_ESCAPE); ticks(20); commands();
+    puts("-- held keys"); { KH k = *var<KH>("t_key"); k(VK_F3, 1, 0, 0, 0, 0, 0); for (int i = 0; i < 5; i++) { k(VK_F3, 1, 0, 0, 0, 1, 0); ticks(2); } k(VK_F3, 1, 0, 0, 0, 1, 1); want(opens(), "F3 held: it opens once"); commands(); k(VK_SPACE, 1, 0, 0, 0, 0, 0); for (int i = 0; i < 5; i++) { k(VK_SPACE, 1, 0, 0, 0, 1, 0); ticks(2); } k(VK_SPACE, 1, 0, 0, 0, 1, 1); sent("1 0 0 ;", "space held: once"); key(VK_ESCAPE); ticks(20); }
 
     puts("-- another controller: DualSense over Bluetooth");
     *(USHORT *)(void *)GetProcAddress(GetModuleHandleW(L"hid.dll"), "t_product") = 0x0CE6; plug(2);

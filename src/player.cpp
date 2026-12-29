@@ -88,9 +88,7 @@ static void say(const char *fmt, ...) {
 
 static void publish() {
     if (!g_shared) return;
-    fm_begin(g_shared);
-    memcpy(&g_shared->state, &g_state, sizeof g_state);
-    fm_end(g_shared);
+    fm_write(g_shared, g_state);
     SetEvent(g_state_event);
 }
 
@@ -184,11 +182,13 @@ static void change_service(int to) {
     g_ready = g_sounded = false;
     g_waiting.clear();
     g_track.clear();
-    const uint32_t tracks = g_state.track_gen, arts = g_state.art_gen, lists = g_state.list_gen;
+    const uint32_t tracks = g_state.track_gen, arts = g_state.art_gen, lists = g_state.list_gen, items = g_state.items_gen;
     memset(&g_state, 0, sizeof g_state);
     g_state.track_gen = tracks;
     g_state.art_gen = arts + 1;
     g_state.list_gen = lists + 1;
+    g_state.items_gen = items + 1;
+    g_state.volume = -1; // each service has its own, and only its page knows it
     g_state.service = to;
     g_state.flags = F_BUSY;
     publish();
@@ -301,6 +301,7 @@ static void from_page(const std::wstring &m) {
             it.flags = _wtoi(p[2].c_str());
         }
         if (!same) g_state.list_gen++;
+        g_state.items_gen++;
         set_flag(F_BUSY, f[3] == L"1");
         publish();
         if (g_selftest) { say("list: view %d, %d items", g_state.view, g_state.count); if (g_state.view == VIEW_SEARCH && g_state.count && !same && f[3] != L"1") to_page(std::wstring(L"play") + FS + L"0"); }
@@ -796,7 +797,9 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
         g_state_event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
         if (!g_shared || g_shared->magic != FM_MAGIC || g_shared->version != FM_VERSION || !watching.game || !watching.command || !watching.quit || !g_state_event) { say("no game to connect to"); return 1; }
         CloseHandle(CreateThread(nullptr, 0, watch, &watching, 0, nullptr));
-        g_state.volume = 50;
+        g_state.volume = -1;
+        // Not from 0 again: the plugin may still have a list or a cover with that number, of the player before this one.
+        g_state.track_gen = g_state.art_gen = g_state.list_gen = g_state.items_gen = (uint32_t)GetTickCount64() | 1;
         publish();
         PostMessageW(g_window, WM_COMMANDS, 0, 0); // what was asked for before this process was up
     } else if (!g_selftest) show_window(true);

@@ -271,6 +271,29 @@ const choose = (it, name, inner) => alone(async () => { // opened again, because
   under.find(x => words(x) === inner)?.click();
 });
 
+// The button of a song that is kept opens a list of the playlists it is in. Which line is Liked Songs only its picture tells
+// in every language; without that nothing is pressed, because it could be a playlist.
+async function unlike() {
+  const until = async (n, ok) => { for (let i = 0; i < n && !ok(); i++) await sleep(100); return ok(); };
+  const id = service.now().id, still = () => service.now().id === id; // another song may start meanwhile
+  const on = () => likeButton()?.getAttribute('aria-checked') === 'true';
+  const line = () => all('[role="menuitemcheckbox"], [role="checkbox"], [role="option"], [role="menuitem"], li, label')
+    .filter(e => e.querySelector('img[src*="liked-songs"]') && !e.closest('nav, main, [data-testid="now-playing-bar"]')).findLast(e => !e.querySelector('li, [role="menuitem"], [role="menuitemcheckbox"], [role="option"]'));
+  likeButton().click();
+  await until(20, () => line() || !on());
+  const e = still() && on() && line(), box = e && (e.matches('[aria-checked]') ? e : e.querySelector('[aria-checked], input[type="checkbox"]') || e);
+  if (box && (box.getAttribute('aria-checked') ?? String(box.checked ?? true)) === 'true') {
+    const dialog = e.closest('[role="dialog"], [role="menu"], [data-tippy-root], form');
+    box.click();
+    await sleep(200);
+    if (on()) dialog?.querySelector('button[data-encore-id="buttonPrimary"]')?.click(); // "Done"
+    await until(20, () => !on());
+  }
+  if (line()) shut();
+  if (!still()) return;
+  told(on() ? 'Spotify did not take it out' : 'No longer in your liked songs');
+}
+
 service = {
   name: 'Spotify',
   async ready() {
@@ -298,7 +321,7 @@ service = {
       repeat: CHECK[$('control-button-repeat')?.getAttribute('aria-checked')] || 0, debug: 'session ' + navigator.mediaSession.playbackState };
   },
   isNow: i => i.now ?? (!!i.key && i.key === track),
-  volume: () => { const v = volumeBar(); return v ? Math.round((v.value - (+v.min || 0)) / ((+v.max || 1) - (+v.min || 0)) * 100) : 0; },
+  volume: () => { const v = volumeBar(); return v ? Math.round((v.value - (+v.min || 0)) / ((+v.max || 1) - (+v.min || 0)) * 100) : null; },
   setVolume: v => slide(volumeBar(), v / 100),
   toggle: () => { if (!playing()) return commands.resume(); stop(); return service.pause(); },
   next: () => press('control-button-skip-forward', 'Spotify allows no skip right now'),
@@ -308,7 +331,7 @@ service = {
     if (!signedIn()) return told('Sign in to like songs');
     const b = likeButton();
     if (!b) return;
-    if (b.getAttribute('aria-checked') === 'true') return told('Already in your library'); // pressing again would open a list
+    if (b.getAttribute('aria-checked') === 'true') return unlike();
     b.click();
     told('Added to your liked songs');
   },

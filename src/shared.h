@@ -8,7 +8,7 @@
 #include <wchar.h>
 
 #define FM_MAGIC 0x314D4C46u
-#define FM_VERSION 5u
+#define FM_VERSION 6u
 #define ART_SIZE 160
 #define MAX_ITEMS 500
 
@@ -22,10 +22,12 @@ enum { IT_NOW = 1, IT_OPENS = 2, IT_MENU = 4, IT_TEXT = 8 }; // plays now; opens
 typedef struct { wchar_t title[96], sub[96]; int32_t flags; } FmItem;
 typedef struct {
     uint32_t flags, track_gen, art_gen, list_gen;
+    uint32_t items_gen; // goes up with every change of the rows, also one that leaves list_gen as it is
     float pos, dur;
     uint64_t pos_tick; // GetTickCount64 when pos was read
     uint64_t told_tick; // when 'told' was said
-    int32_t volume, liked, view, count;
+    int32_t volume; // -1 until the page has said it
+    int32_t liked, view, count;
     int32_t shuffle, repeat;
     int32_t service;
     int32_t depth, row; // pages open on top of the tab's own; where to stand in a new list
@@ -52,18 +54,37 @@ static inline void fm_name(wchar_t *out, size_t n, const wchar_t *key, const wch
 static inline void fm_begin(FmShared *s) { InterlockedExchange(&s->seq, (s->seq + 1) | 1); MemoryBarrier(); }
 static inline void fm_end(FmShared *s) { MemoryBarrier(); InterlockedIncrement(&s->seq); }
 
+static inline size_t fm_rows(const FmState &s) { return (s.count < 0 ? 0 : s.count > MAX_ITEMS ? MAX_ITEMS : s.count) * sizeof(FmItem); } // the size of the rows in use
+// The player's working copy goes out: all but the rows and the cover, and those when they have changed.
+static inline void fm_write(FmShared *s, const FmState &from) {
+    FmState &to = s->state;
+    const bool rows = to.items_gen != from.items_gen, art = to.art_gen != from.art_gen;
+    fm_begin(s);
+    memcpy(&to, &from, offsetof(FmState, items));
+    if (rows) memcpy(to.items, from.items, fm_rows(from));
+    if (art) memcpy(to.art, from.art, sizeof to.art);
+    fm_end(s);
+}
+
 // A whole copy of the state into `to`, or false if it was being written; `to` is then as it was.
-// spare: where the copy is made first. head_only: without the list and the cover, which are most of it.
+// spare: where the copy is made first. The rows and the cover are most of it, so they are copied only when they
+// have changed since `to` was read (seq < 0: it never was). head_only: never.
 static inline bool fm_read(const FmShared *s, FmState &to, FmState &spare, LONG &seq, bool head_only = false) {
-    const size_t n = head_only ? offsetof(FmState, items) : sizeof(FmState);
+    const size_t head = offsetof(FmState, items);
     const LONG a = s->seq;
     if (a & 1) return false;
     if (a == seq) return true;
     MemoryBarrier();
-    memcpy(&spare, &s->state, n);
+    memcpy(&spare, &s->state, head);
+    const size_t rows = head_only || (seq >= 0 && spare.items_gen == to.items_gen) ? 0 : fm_rows(spare);
+    const bool art = !head_only && (seq < 0 || spare.art_gen != to.art_gen);
+    if (rows) memcpy(spare.items, s->state.items, rows);
+    if (art) memcpy(spare.art, s->state.art, sizeof spare.art);
     MemoryBarrier();
     if (s->seq != a) return false;
-    memcpy(&to, &spare, n);
+    memcpy(&to, &spare, head);
+    if (rows) memcpy(to.items, spare.items, rows);
+    if (art) memcpy(to.art, spare.art, sizeof to.art);
     seq = a;
     return true;
 }

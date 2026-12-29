@@ -119,7 +119,9 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   await tell('shuffle'); want(now()[11] === '0' && !kept.shuffleEnabled, 'and off');
   const modes = []; for (let i = 0; i < 3; i++) { await tell('repeat'); modes.push(now()[12]); }
   want(modes.join() === '1,2,0', 'repeat all, one, off');
-  await tell('like'); want(now()[6] === '1', 'like');
+  await tell('like'); want(now()[6] === '1' && out.some(m => m[0] === 'told' && m[1] === 'Added to your likes'), 'like');
+  await tell('like'); want(now()[6] === '0' && out.some(m => m[0] === 'told' && m[1] === 'No longer in your likes'), 'and taken back');
+  signed = false; await tell('like'); want(!likes.on && out.some(m => m[0] === 'told' && m[1] === 'Sign in to like songs'), 'signed out: a like asks for an account'); signed = true;
   newBar = false;
   // A song still loads when the pause comes: its start is stopped. A skip after a pause does start the next one.
   pressed.length = 0; const begins = () => heard.playing.forEach(f => f({}));

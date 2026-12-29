@@ -81,6 +81,13 @@ async function open({ signed, config = true, slow = 150, store = {}, old = false
     if (b?.id === 'own') setTimeout(load, late, words1(d));
     if (b?.dataset.testid === 'more-button') setTimeout(() => d.body.insertAdjacentHTML('beforeend', '<div id="menu">' + ['Add to queue', 'Go to artist', 'Share', 'Report'].map(t => `<button role="menuitem">${t}</button>`).join('') + '</div>'), 50);
     if (b?.dataset.testid === 'control-button-playpause') plays(!w.playing);
+    // Like: a song that is kept already opens the list of playlists it is in. Only a picture tells which line is Liked Songs.
+    const heart = d.querySelector('#bar button[aria-checked]:not([role])'), line = e.target.closest('[role="menuitemcheckbox"]');
+    if (b && b === heart) {
+      if (b.getAttribute('aria-checked') !== 'true') b.setAttribute('aria-checked', 'true');
+      else d.body.insertAdjacentHTML('beforeend', '<div id="menu" role="menu">' + ['My list', 'Kept'].map((t, i) => `<div role="menuitemcheckbox" aria-checked="true">${i && !w.noPicture ? '<img src="https://x/liked-songs-64.png">' : ''}${t}</div>`).join('') + '</div>');
+    }
+    if (line) { line.setAttribute('aria-checked', 'false'); if (line.textContent === 'Kept') heart.setAttribute('aria-checked', 'false'); }
     if (b?.dataset.testid === 'control-button-shuffle') b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true');
     // Shuffle: 0 off, 1 on, 2 smart. Its colour is all it shows. With a menu, choosing what is on turns it off.
     const mix = n => { w.mixed = n; const m = d.getElementById('mix'); m.className = 'encore-internal-color-text-' + (n ? 'bright-accent' : 'subdued'); m.setAttribute('aria-label', 'Zufall ' + n); };
@@ -179,6 +186,12 @@ const parts = {
     p.clicks.length = 0;
     await p.tell(300, 'like');
     want(p.clicks.join() === 'like' && p.said() === 'Added to your liked songs', 'like');
+    p.clicks.length = 0; p.w.noPicture = true;
+    await p.tell(3000, 'like');
+    want(p.clicks.join() === 'like' && p.said() === 'Spotify did not take it out', 'a list whose lines cannot be told apart: no playlist is touched');
+    p.d.getElementById('menu')?.remove(); p.clicks.length = 0; p.w.noPicture = false;
+    await p.tell(1500, 'like');
+    want(p.clicks.join() === 'like,Kept' && p.said() === 'No longer in your liked songs' && !p.d.getElementById('menu'), 'and taken back, only from the liked songs');
     await p.tell(1500, 'menu', 1);
     want(p.names() === 'Add to queue,Go to artist' && p.page().depth === '2', 'a song\'s menu, without what makes no sense here');
     p.clicks.length = 0;

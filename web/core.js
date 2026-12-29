@@ -34,7 +34,7 @@ function report(s = service.now()) {
     const was = kept.get('volume');
     if (was !== null && loud === null && service.volume() !== +was) service.setVolume(+was);
   }
-  send('state', s.playing ? 1 : 0, s.ad ? 1 : 0, (s.pos || 0).toFixed(2), (s.dur || 0).toFixed(2), Math.round(loud ?? service.volume()),
+  send('state', s.playing ? 1 : 0, s.ad ? 1 : 0, (s.pos || 0).toFixed(2), (s.dur || 0).toFixed(2), Math.round(loud ?? service.volume() ?? -1), // -1: not known
     s.liked ? 1 : 0, service.signedIn() ? 1 : 0, clean(s.id, 100), clean(s.title, 150), clean(s.artist, 150),
     s.shuffle ? 1 : 0, s.repeat || 0, s.preview ? 1 : 0, clean(s.debug, 80),
     wanted && !s.playing && !s.ad && s.id && s.title ? 1 : 0); // it is about to play
@@ -73,7 +73,7 @@ async function sendArt(src) {
 // Quieter while someone talks. The normal volume is kept, also if this ends early.
 function duck(on) {
   if (on === (loud !== null)) return;
-  if (on) { loud = service.volume(); kept.set('volume', loud); service.setVolume(Math.round(loud * 0.4)); }
+  if (on) { loud = service.volume() ?? null; if (loud === null) return; kept.set('volume', loud); service.setVolume(Math.round(loud * 0.4)); }
   else { const v = loud; loud = null; service.setVolume(v); }
 }
 
