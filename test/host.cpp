@@ -283,6 +283,17 @@ int main(int, char **argv) {
     count_now() = 0; a = load(); ticks(10); game_ready(142); g_index = 255; slow(500); want(made == 1 && mine == (void *)stations_now()[22], "loaded again: it finds its station, and makes no second one"); slow(1200); want(text_of(row_of(station::OURS).text) == "Flamingo FM" && textures == 1 && picture(0x15BE97C, station::LOGO), "with its name and the logo it made before"); g_index = 22; g_phones = 1; slow(900); commands(); g_phones = 0; g_index = 255; sent("", "-"); slow(300); sent("13 0 0 ;", "and it still works");
     (*var<void (*)()>("t_unload"))(); DeleteFiber(fib); FreeLibrary(a); Sleep(300);
     }
+    if (part == "crash") {
+    auto die = [] { FILE *f = fopen("FlamingoFM/die", "w"); fclose(f); };
+    puts("-- a player that crashes"); g_seated = g_car_on = 1; g_index = 22; slow(1500); sent("12 0 0 ;", "our station plays");
+    die(); hold(NONE, R1); hold(RIGHT, R1); hold(NONE); slow(300); sent("2 0 0 ;", "it crashes at a skip");
+    for (int i = 0; i < 5; i++) { hold(NONE, R1); hold(RIGHT, R1); hold(NONE); } slow(5000); sent("12 0 0 ;", "a new one plays on, without the presses from in between");
+    die(); hold(NONE, R1); hold(RIGHT, R1); hold(NONE); slow(300); commands(); g_seated = g_car_on = 0; g_index = 255; slow(8000); sent("", "it crashes and the station goes off: no new one");
+    key(VK_F3); want(opens(), "the panel opens all the same"); slow(3500); key(VK_SPACE); { const std::string g = commands(); want(g.find("1 0 0 ;") != std::string::npos, "and with it a new one"); } key(VK_ESCAPE); ticks(20);
+    puts("-- a panel that can't be drawn"); SetWindowPos(win, 0, 0, 0, 0, 0, SWP_NOZORDER); commands(); hold(DOWN, R1); hold(NONE); hold(NONE, X_); want(game_sees == NONE, "open, though nothing shows"); hold(NONE); slow(4500);
+    hold(NONE, X_); want(game_sees == X_ + NONE, "it closes by itself, and the game has its buttons back"); hold(NONE); SetWindowPos(win, 0, 0, 0, 1920, 1080, SWP_NOZORDER); key(VK_F3); want(opens(), "later it opens as usual"); key(VK_ESCAPE);
+    }
+
     if (part == "robust") {
     puts("-- a player that does not answer"); key(VK_F3); want(opens(), "open"); slow(300); commands();
     { FILE *f = fopen("FlamingoFM/busy", "w"); fclose(f); } key(VK_RIGHT); slow(200);

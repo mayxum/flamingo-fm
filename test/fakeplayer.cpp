@@ -17,6 +17,7 @@ int wmain(int, wchar_t **a) {
         while (GetFileAttributesW(L"busy") != INVALID_FILE_ATTRIBUTES) if (WaitForSingleObject(waits[0], 20) == WAIT_OBJECT_0) { fprintf(f, "quit\n"); return 0; } // busy with something, as far as the plugin can tell
         for (FmCommand k; fm_pull(s, k);) {
             fprintf(f, "%d %d %u %ls\n", k.type, k.arg, k.gen, k.text); fflush(f);
+            if (DeleteFileW(L"die")) return 3; // as if it crashed
             static int rows[9];
             auto page = [&](int depth, int row) { t.depth = depth; t.row = row; t.list_gen++; for (int i = 0; i < 500; i++) t.items[i].flags = depth ? IT_MENU : t.view == 1 ? IT_OPENS : 0; swprintf(t.head, 96, L"Page %d", depth); };
             if (k.type == CMD_VIEW) { t.view = k.arg; t.count = k.arg == 3 ? 0 : 12; page(0, 0); }

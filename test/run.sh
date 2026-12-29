@@ -3,7 +3,7 @@
 # same time as the others, with its own screen and Wine folder. Fails if anything is wrong.
 #   sh tools/build.sh && sh test/run.sh [folder]     needs wine, Xvfb and MinGW-w64
 here=$(cd "$(dirname "$0")" && pwd); out=${1:-/tmp/fmtest}
-parts="first pad runtime tequila radio larp keys robust"
+parts="first pad runtime tequila radio larp keys robust crash"
 f="-std=c++17 -O2 -Wall -Wno-cast-function-type -Wno-unused-function -Wno-misleading-indentation -static -s"
 mkdir -p "$out/bin/FlamingoFM" && cd "$out/bin" || exit 1
 rm -f ./*.exe ./*.dll ./*.asi FlamingoFM/*.exe

@@ -43,6 +43,7 @@ static bool g_open;
 static std::wstring g_ini, g_open_name = L"F3"; // the settings, and what the open key is called
 static const wchar_t *const SERVICE_NAMES[SERVICES] = {L"youtube", L"spotify", L"apple"}; // in the ini
 static std::atomic<bool> g_stop{false}, g_want_player{false};
+static std::atomic<bool> g_cannot_show{false}; // the panel is open, but nothing can be drawn
 static std::atomic<bool> g_listening{false}, g_resume{false}, g_tune_card{false}, g_menu{false};
 static std::atomic<int> g_wheel{0}; // the radio wheel: 0 closed, 1 on another station, 2 on ours
 static HANDLE g_wake, g_thread;
@@ -492,6 +493,7 @@ static void script() {
         const ULONGLONG now = GetTickCount64();
         pad::script_tick = now;
         retry_commands();
+        if (g_cannot_show.exchange(false) && g_open) { set_open(false); say("the panel can't be drawn here, so it closed again"); } // open and unseen, it would keep the keys from the game
         if (uint32_t fresh = pad::pressed.exchange(0)) {
             static bool first = true;
             if (first) { first = false; say("PlayStation controller seen"); }
@@ -566,7 +568,17 @@ static void start_player() {
         g_ui.radio = radio;
         g_ui.service = g_ui.choice = service;
     }
-    if (g_player) { CloseHandle(g_player); g_player = nullptr; }
+    if (g_player) { // the one before has ended, and presses from since then are old. Only whether music should play still counts
+        std::lock_guard<std::mutex> l(g_command_lock);
+        FmCommand sound = {};
+        auto keep = [&](const FmCommand &c) { if (kind_of(c.type) == CMD_PAUSE) sound = c; };
+        for (FmCommand c; fm_pull(g_shared, c);) keep(c);
+        for (; !g_unsent.empty(); g_unsent.pop()) keep(g_unsent.first());
+        g_some_unsent = false;
+        if (sound.type) fm_push(g_shared, sound);
+        CloseHandle(g_player);
+        g_player = nullptr;
+    }
     fm_begin(g_shared); // nobody else writes now: the player before this one has ended
     memset(&g_shared->state, 0, sizeof g_shared->state);
     g_shared->state.volume = -1;
@@ -615,10 +627,17 @@ static DWORD WINAPI window_thread(void *) {
         LONG seq = -1;
         uint32_t carded = 0;
         bool early = false, after_ad = false; // the card came before the song; an ad came in between
-        ULONGLONG card_from = 0, asked = 0;
+        ULONGLONG card_from = 0, asked = 0, unseen = 0; // unseen: since when the open panel could not be drawn
         bool shown = false, first = true, menu_paused = false, menu_station = false; // menu_station: it was the station that was paused
         int menu_was = 0;
         const HANDLE waits[2] = {g_wake, g_state_event};
+        // The player ended by itself: it, or the browser in it, crashed or was closed for memory. While it is needed
+        // another one starts, each time after a longer wait if they don't last.
+        bool lost = false;
+        ULONGLONG again_at = 0;
+        int short_lived = 0;
+        auto ended = [] { return g_player && !player_running(); };
+        auto needed = [] { return g_listening || g_open; };
         auto on_its_way = [] { const ULONGLONG t = g_play_asked; return t && GetTickCount64() - t < 10000; }; // a song that was asked for and may not play yet
         // Is there music, or will there be after the menu? If not, nobody looks at the menu.
         auto music = [&] { return g_listening || menu_paused || (g_shared->state.flags & F_PLAYING) || on_its_way(); };
@@ -639,11 +658,27 @@ static DWORD WINAPI window_thread(void *) {
             menu_was = m;
         };
         while (!g_stop) {
+            if (ended()) {
+                const ULONGLONG t = GetTickCount64();
+                if (!lost) {
+                    lost = true;
+                    say("the player ended by itself");
+                    short_lived = t - asked < 60000 ? std::min(short_lived + 1, 7) : 1;
+                    again_at = t + (1500ull << short_lived); // 3 seconds, up to 3 minutes
+                    g_play_asked = 0;
+                    fm_begin(g_shared); // it can't say any more that nothing plays
+                    g_shared->state.flags = 0;
+                    fm_end(g_shared);
+                }
+                if (needed() && t >= again_at) g_want_player = true;
+            }
             bool chosen;
             { std::lock_guard<std::mutex> l(g_lock); chosen = !choosing(g_ui); }
             if (chosen && g_want_player.exchange(false) && !player_running() && GetTickCount64() - asked > 3000) {
                 asked = GetTickCount64();
                 start_player();
+                if (lost && g_listening) { if (g_menu) menu_paused = menu_station = true; else g_resume = true; }
+                lost = false;
                 seq = -1;
                 carded = 0;
             }
@@ -704,6 +739,9 @@ static DWORD WINAPI window_thread(void *) {
                     if (first) { first = false; say("window shown"); }
                 }
                 // Moving time needs a repaint a second; the card fades in and out in short steps.
+                if (painted || !open) unseen = 0;
+                else if (!unseen) unseen = now;
+                else if (now - unseen > 2000) { unseen = 0; g_cannot_show = true; }
                 wait = card_from ? (now - card_from < 200 || now - card_from >= 3980 ? 33 : (DWORD)(4000 - (now - card_from))) : (s->flags & F_PLAYING) ? 1000 : 500;
             } else {
                 if (shown) { ShowWindow(window, SW_HIDE); shown = false; }
@@ -716,6 +754,7 @@ static DWORD WINAPI window_thread(void *) {
                 look_for_menu();
                 const ULONGLONG t = GetTickCount64();
                 if (t >= until) break;
+                if (ended() && (!lost || (needed() && t >= again_at))) break;
                 const DWORD left = until == ~0ull ? INFINITE : (DWORD)(until - t);
                 if (MsgWaitForMultipleObjects(2, waits, FALSE, music() ? std::min(left, (DWORD)100) : left, QS_ALLINPUT) != WAIT_TIMEOUT) break;
             }

@@ -230,7 +230,7 @@ static void take_commands() {
                 break;
             case CMD_PLAY: if (c.gen == g_state.list_gen) to_page(std::wstring(L"play") + FS + arg); break;
             case CMD_MENU: if (c.arg < 0 || c.gen == g_state.list_gen) to_page(std::wstring(L"menu") + FS + arg); break;
-            case CMD_SHOW_WINDOW: show_window(true); if (!(g_state.flags & F_SIGNED_IN)) sign_in(); break;
+            case CMD_SHOW_WINDOW: { const bool asks = g_state.flags & F_ASKS; show_window(true); if (!asks && !(g_state.flags & F_SIGNED_IN)) sign_in(); break; } // a question of the site is answered first
             case CMD_SERVICE: change_service(c.arg); break;
             case CMD_QUIT: PostQuitMessage(0); break;
         }
@@ -316,7 +316,7 @@ static void from_page(const std::wstring &m) {
         bool in = f[1] == L"1";
         g_ready = true;
         set_flag(F_READY, true);
-        set_flag(F_LOAD_FAILED, false);
+        set_flag(F_LOAD_FAILED | F_BROKEN | F_ASKS, false);
         bool was = (g_state.flags & F_SIGNED_IN) != 0;
         set_flag(F_SIGNED_IN, in);
         say("page ready, signed in: %s", in ? "yes" : "no");
@@ -390,7 +390,11 @@ static HRESULT on_completed(ICoreWebView2 *view, ICoreWebView2NavigationComplete
         SetTimer(g_window, 2, 15000, nullptr);
     }
     LPWSTR uri = nullptr;
-    if (ok && SUCCEEDED(view->get_Source(&uri)) && sites::after_sign_in(svc(), uri)) { say("signed in there, so on to the music page"); go(svc().home); }
+    if (ok && SUCCEEDED(view->get_Source(&uri))) {
+        if (sites::after_sign_in(svc(), uri)) { say("signed in there, so on to the music page"); go(svc().home); }
+        // Sent somewhere else instead of to the music: in Europe YouTube first asks about cookies. Only the user can answer that.
+        else if (!g_signing_in && !sites::is_music(svc(), uri) && !host_of(uri).empty()) { say("the site asks something first"); set_flag(F_ASKS, true); publish(); }
+    }
     CoTaskMemFree(uri);
     return S_OK;
 }
@@ -404,7 +408,20 @@ static HRESULT on_failed(ICoreWebView2 *view, ICoreWebView2ProcessFailedEventArg
     COREWEBVIEW2_PROCESS_FAILED_KIND kind;
     args->get_ProcessFailedKind(&kind);
     say("a browser process failed, kind %d", (int)kind);
-    if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) { g_ready = false; g_sounded = false; set_visible(); view->Reload(); }
+    if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) { 
+        const bool played = g_state.flags & (F_PLAYING | F_COMING);
+        g_ready = false; g_sounded = false;
+        set_flag(F_READY | F_PLAYING | F_COMING, false);
+        publish();
+        if (played) to_page(L"resume"); // waits for the new page, and a pause that comes meanwhile replaces it
+        set_visible();
+        static ULONGLONG last;
+        const ULONGLONG t = GetTickCount64();
+        if (last && t - last < 10000) SetTimer(g_window, 2, 15000, nullptr); // again so soon: not in a tight circle
+        else if (g_signing_in) view->Reload();
+        else go(svc().home); // not the same address again: a song's own page starts to play by itself, also when it was paused
+        last = t;
+    }
     else if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) PostQuitMessage(1);
     return S_OK;
 }
@@ -750,7 +767,7 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE, PWSTR, int) {
     CoTaskMemFree(local);
     CreateDirectoryW(g_data.c_str(), nullptr);
     g_log = _wfopen((g_selftest ? g_folder + (g_never_visible ? L"\\selftest-hidden.txt" : L"\\selftest.txt") : g_folder + L"\\player.log").c_str(), L"w");
-    say("Flamingo FM player 0.1.0, %ls%s", svc().name, g_selftest ? " self-test" : "");
+    say("Flamingo FM player 0.2.0, %ls%s", svc().name, g_selftest ? " self-test" : "");
 
     // Behind the game in every queue, and off the graphics card.
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);

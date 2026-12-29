@@ -331,7 +331,7 @@ public:
         }
         shift(STATUS_H);
         const bool told = panel_told(s, now);
-        const wchar_t *const status = told ? s.told : u.focus == ON_SERVICE ? (u.choice == u.service ? L"Your account" : L"Switch to this service") : s.flags & F_NO_RUNTIME ? L"Not available" : s.flags & F_BROKEN ? L"The website has changed" : !ready ? L"Starting" :
+        const wchar_t *const status = told ? s.told : u.focus == ON_SERVICE ? (u.choice == u.service ? L"Your account" : L"Switch to this service") : s.flags & F_NO_RUNTIME ? L"Not available" : s.flags & F_BROKEN ? L"The website has changed" : s.flags & F_ASKS ? L"One more step" : !ready ? L"Starting" :
             has && (s.flags & F_PREVIEW) ? (s.flags & F_SIGNED_IN ? L"Preview. A subscription plays it all" : L"Preview. Sign in for full songs") : u.radio == 2 ? L"On your radio" : u.radio == 1 ? L"Radio is on another station" : s.flags & F_SIGNED_IN ? L"Account linked" : L"Not signed in";
         text(status, L, 29, W, 16, WHITE, told ? 1 : 0.6f, false, t->look == MIRRORED ? LEFT : RIGHT);
 
@@ -342,6 +342,7 @@ public:
         std::wstring sub = has ? s.artist : ready ? L"Pick something below" : std::wstring(L"Opening ") + t->name;
         if (s.flags & F_NO_RUNTIME) { title = L"Can't start"; sub = L"Microsoft Edge WebView2 is missing"; }
         else if (s.flags & F_BROKEN) { title = L"Not working today"; sub = L"Look for a newer version"; }
+        else if (s.flags & F_ASKS) { title = L"The website has a question"; sub = L"Go up to the service's name and select it"; }
         else if (s.flags & F_LOAD_FAILED) { title = L"No connection"; sub = L"Trying again soon"; }
         text(title, tx, 58, tw, 25, WHITE);
         text(ad ? L"Ad" : sub, tx, 89, tw, 20, mirrored && has && !ad ? accent : WHITE, mirrored ? 1 : 0.7f);
@@ -506,7 +507,7 @@ public:
         if (!named && has) {
             text(s.title, 0, 40, LINE_W, 22, WHITE, 1, false, CENTRE, true);
             text(s.artist, 0, 68, LINE_W, 22, WHITE, 1, false, CENTRE, true);
-        } else if (!has) text(!chosen ? L"Browse to pick your music service" : failed ? L"Not available right now" : L"Starting your music", 0, 40, LINE_W, 22, WHITE, 1, false, CENTRE, true);
+        } else if (!has) text(!chosen ? L"Browse to pick your music service" : failed ? L"Not available right now" : s.flags & F_ASKS ? L"One more step: press Browse" : L"Starting your music", 0, 40, LINE_W, 22, WHITE, 1, false, CENTRE, true);
         if (hints == KEYBOARD) { hint_line(hints, cx, 124, {{K_OPEN, L"Browse"}}, 13, 21, true); return end(); }
         hint_line(hints, cx, 124, {{K_SQUARE, L"Previous"}, {K_CIRCLE, L"Next"}, {K_UP_DOWN, s.volume < 0 ? L"Volume" : L"Volume " + std::to_wstring(s.volume)}, {K_TRIANGLE, L"Browse"}}, 13, 21, true);
         return end();
