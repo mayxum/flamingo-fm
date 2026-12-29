@@ -80,6 +80,7 @@ static void send_unsent() { // under g_command_lock
     g_some_unsent = !g_unsent.empty();
 }
 static void command(int type, int arg = 0, const wchar_t *text = L"", uint32_t gen = 0) {
+    if (type == CMD_NEXT || type == CMD_PREV) say(type == CMD_NEXT ? "skip: next" : "skip: previous"); // to compare with what the page did
     FmCommand c = {};
     if (type == CMD_PLAY || type == CMD_RESUME) g_play_asked = GetTickCount64();
     else if (type == CMD_PAUSE || (type == CMD_TOGGLE && (g_shared->state.flags & F_PLAYING))) g_play_asked = 0;
@@ -494,9 +495,13 @@ static void script() {
         if (uint32_t fresh = pad::pressed.exchange(0)) {
             static bool first = true;
             if (first) { first = false; say("PlayStation controller seen"); }
-            const uint32_t held = pad::down | fresh;
+            const uint32_t held = pad::down | fresh, with_r1 = pad::pressed_with_r1.exchange(0);
             // The shoulder button first, so that R1 and d-pad down in one report still count.
-            for (uint32_t b = 1; b <= B_R3; b <<= 1) if ((fresh & b) && !(b == B_R1 && (fresh & B_DOWN))) pad_press(b, held, PLAYSTATION);
+            for (uint32_t b = 1; b <= B_R3; b <<= 1) if ((fresh & b) && !(b == B_R1 && (fresh & B_DOWN))) {
+                // A tick can be long. D-pad left that opens the radio wheel is no skip because R1 came a moment after it.
+                const bool alone = (b & (B_LEFT | B_RIGHT)) && !(with_r1 & b);
+                pad_press(b, alone ? held & ~B_R1 : held, PLAYSTATION);
+            }
         }
         const uint32_t down = held_now(now);
         if (down & B_L1) g_l1_at = now;

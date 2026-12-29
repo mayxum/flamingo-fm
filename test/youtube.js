@@ -148,6 +148,18 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   mp.nextVideo = () => pressed.push('next'); pressed.length = 0;
   await tell('pause'); await tell('next'); begins();
   want(pressed.join() === 'pause,next', 'a skip after a pause plays');
+  // One press, one song.
+  let at = 40, id = 'b'; Object.assign(mp, { getCurrentTime: () => at, getVideoData: () => ({ video_id: id, title: 'Song ' + id }) });
+  await wait(3100); mp.nextVideo = () => pressed.push('next'); mp.previousVideo = () => pressed.push('prev');
+  pressed.length = 0; hear({ data: 'next' }); hear({ data: 'next' }); hear({ data: 'next' });
+  want(pressed.join() === 'next', 'three skips at once, before the song has changed: one song');
+  id = 'c'; at = 0; await wait(100); hear({ data: 'next' }); want(pressed.join() === 'next', 'nor does one that comes a tenth of a second later'); await wait(200); hear({ data: 'next' }); want(pressed.join() === 'next,next', 'the next song is there: a skip counts again');
+  hear({ data: 'prev' }); want(pressed.join() === 'next,next,prev', 'the other way counts at once');
+  id = 'b'; at = 40; await wait(300); hear({ data: 'prev' }); at = 0.2; await wait(300); hear({ data: 'prev' });
+  want(pressed.join() === 'next,next,prev,prev,prev', 'back to the start of the song, then to the one before');
+  await wait(3100); pressed.length = 0; hear({ data: 'next' }); await wait(3100); hear({ data: 'next' });
+  want(pressed.join() === 'next,next', 'a skip that did nothing does not block for long');
+  Object.assign(mp, real);
   await tell('back');
   await tell('volume', 35);
   want(store['flamingo-volume'] === '35' && volume === 35, 'the volume is kept');

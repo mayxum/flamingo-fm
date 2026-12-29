@@ -204,10 +204,21 @@ function lines(p, words) { // a text, cut to the panel's width
 
 // ---- commands ----
 const wrong = e => { told(service.why?.(e) || 'That did not work'); log(e); };
+// One press, one song. While the page is still busy with a skip, the same one again is left out: a press can come twice,
+// and when the game leaves the page no time, presses pile up and would all count at once. Nobody presses twice in a quarter of a second.
+let skipping = null; // the last skip: which way, when, from which song and from where in it
+function skip(way) {
+  wanted = true; // a skip starts the next song, also after a pause
+  const s = service.now() || {}, l = skipping, t = Date.now();
+  if (l && l.way === way && (t - l.at < 250 || (t - l.at < 3000 && s.id === l.id && (s.pos || 0) >= l.pos))) { send('log', `skip ${way}: left out, ${t - l.at} ms after the last`); return; }
+  skipping = { way, at: t, id: s.id, pos: s.pos || 0 }; // going back within a song only starts it again: then the place in it is lower
+  send('log', `skip ${way}, ${Math.round(s.pos || 0)} s into the song`);
+  return service[way]();
+}
 const commands = {
   toggle: () => service.toggle(),
-  next: () => { wanted = true; return service.next(); }, // a skip starts the next song, also after a pause
-  prev: () => { wanted = true; return service.prev(); },
+  next: () => skip('next'),
+  prev: () => skip('prev'),
   seekby: a => service.seekBy(+a),
   volume: a => { if (service.volume() == null || !Number.isFinite(+a) || +a < 0 || +a > 100) return; kept.set('volume', +a); if (loud !== null) loud = +a; return service.setVolume(loud !== null ? Math.round(loud * 0.4) : +a); },
   like: () => service.like(),

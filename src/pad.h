@@ -27,6 +27,7 @@ static std::atomic<uint32_t> with_r1{0};      // d-pad buttons that mean somethi
 static std::atomic<ULONGLONG> script_tick{0}; // if the script stops, nothing is hidden
 // Set here:
 static std::atomic<uint32_t> down{0}, pressed{0};
+static std::atomic<uint32_t> pressed_with_r1{0}; // of those pressed, the ones that came while R1 was down
 static std::atomic<ULONGLONG> last{0}; // when the last report came
 
 typedef BOOL(WINAPI *ReadFn)(HANDLE, void *, DWORD, DWORD *, OVERLAPPED *);
@@ -87,6 +88,7 @@ static void take(Read &r, uint8_t *d, DWORD n) {
     const uint32_t fresh = now & ~r.seen;
     r.seen = now;
     down = now;
+    if (fresh && (now & B_R1)) pressed_with_r1 |= fresh; // before the next line: who sees the press sees this too
     if (fresh) pressed |= fresh;
     last = t;
 
