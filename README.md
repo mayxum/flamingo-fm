@@ -21,6 +21,8 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 ## Compatibility and testing
 
+The v0.2.0 beta adds support for the public ViceHook API (including the version bundled with Kerosene), guards against duplicate loading by VISE and ViceHook, and improves PlayStation controller press handling. These changes have passed simulated host tests; the beta still needs in-game testing.
+
 Flamingo FM targets LARP, VODKA and Tequila installations with ViceHook. Tequila 0.8.2 controller support has been tested with a simulated host, not in the game. LARP 0.8.1 is the primary target, with previous versions tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
 
 | Service | Testing status |
@@ -97,7 +99,7 @@ Inside the player:
 | Repeat | Playback controls | R |
 | Shuffle | Playback controls | U |
 
-\* In the song list, left and right skip one track per press. Holding them still repeats volume or seek adjustments when highlighted.
+\* In the song list, left and right skip one track per press. Holding them still repeats volume or seek adjustments when highlighted. Duplicate or queued skip commands may be ignored while a track change is in progress.
 
 Spotify unlike only acts when its page identifies Liked Songs unambiguously. If the page does not, or requires an unverified confirmation, Flamingo FM leaves the playlist selection alone. This new unlike path has not been tested with a live signed-in Spotify account.
 
