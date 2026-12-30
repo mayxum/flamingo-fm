@@ -133,8 +133,13 @@ static BOOL WINAPI my_read(HANDLE file, void *data, DWORD size, DWORD *got, OVER
         Read *r = nullptr;
         for (Read &e : reads) if (e.file == file && e.kind) r = &e;
         for (Read &e : reads) if (!r && !e.kind) r = &e;
+        // Full: another file makes way, never a controller. A controller that is looked at anew while a button is held
+        // seems to press it again, and the game reads many files.
+        static unsigned turn;
+        for (int i = 0; i < 4 && !r; i++) { Read &e = reads[++turn % 4]; if (e.kind == OTHER) r = &e; }
         if (!r) r = &reads[0];
-        if (r->file != file || !r->kind) { *r = Read(); r->file = file; r->kind = kind_of(file); }
+        const bool other_now = r->kind > OTHER && GetFileType(file) == FILE_TYPE_DISK; // the controller's old number, given to a file
+        if (r->file != file || !r->kind || other_now) { *r = Read(); r->file = file; r->kind = kind_of(file); }
         r->data = (uint8_t *)data;
         r->size = size;
         r->ov = ov;

@@ -178,6 +178,18 @@ async function lyrics(p, videoId) {
   lines(p, words);
 }
 const stillThere = () => { const b = document.querySelector('ytmusic-you-there-renderer button'); return b?.offsetParent ? b : null; };
+// The page sometimes loads the next song and leaves it paused. Then it is asked again, twice at most.
+let moves = 0;
+function move(how) {
+  const n = ++moves, still = latest();
+  player()?.[how]();
+  for (const ms of [2500, 6000]) setTimeout(() => {
+    if (n !== moves || !still() || playing() || video()?.ended || player()?.classList.contains('ad-showing')) return;
+    send('log', `the song after the skip does not play after ${ms} ms: once more`);
+    if (ms > 2500) player()?.pauseVideo?.(); // as switching the station off and on does
+    service.resume();
+  }, ms);
+}
 service = {
   name: 'YouTube Music',
   async ready() {
@@ -210,8 +222,8 @@ service = {
   volume: () => player()?.getVolume?.() ?? null,
   setVolume: v => { const p = player(); if (kept.get('volume') !== null) p?.unMute?.(); p?.setVolume?.(v); },
   toggle: () => { if (!playing() || !player()?.getVideoData?.()?.video_id) return commands.resume(); stop(); return service.pause(); },
-  next: () => player()?.nextVideo(),
-  prev: () => player()?.previousVideo(),
+  next: () => move('nextVideo'),
+  prev: () => move('previousVideo'),
   seekBy: s => { const p = player(); p?.seekTo(Math.max(0, p.getCurrentTime() + s), true); },
   like() {
     if (!signedIn()) return told('Sign in to like songs');

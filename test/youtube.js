@@ -169,6 +169,19 @@ const page = () => { const l = out.filter(m => m[0] === 'list').at(-1); return l
   want(page().note.startsWith('YouTube Music did not answer'), 'a page that fails says so');
   await tell('view', 2);
   want(page().note === 'Nothing is queued yet', 'an empty queue says so');
+  // A skip loads the next song, but leaves it paused.
+  const did = []; let wakes = 1, vid = 'q0';
+  mp.getVideoData = () => ({ video_id: vid, title: vid, author: 'Artist' }); mp.getPlayerState = () => 1; mp.getCurrentTime = () => 0;
+  mp.nextVideo = () => { vid += 'x'; film.paused = true; film.ended = false; did.push('next'); }; mp.pauseVideo = () => { film.paused = true; did.push('pause'); };
+  mp.playVideo = () => { did.push('play'); if (--wakes <= 0) film.paused = false; };
+  await wait(3100); hear({ data: 'next' }); await wait(6300);
+  want(did.join() === 'next,play' && !film.paused, 'a skip whose song stays paused: it is started');
+  did.length = 0; wakes = 2; hear({ data: 'next' }); await wait(6300);
+  want(did.join() === 'next,play,pause,play' && !film.paused, 'still paused: off and on, once');
+  did.length = 0; wakes = 1; hear({ data: 'next' }); await wait(300); hear({ data: 'pause' }); await wait(6300);
+  want(did.join() === 'next,pause' && film.paused, 'paused by hand after the skip: it stays so');
+  did.length = 0; mp.nextVideo = () => { vid += 'x'; film.paused = false; did.push('next'); }; hear({ data: 'next' }); await wait(6300);
+  want(did.join() === 'next', 'a song that plays is left alone');
   console.log(bad + ' wrong');
   process.exit(bad ? 1 : 0);
 })();
