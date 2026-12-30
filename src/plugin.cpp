@@ -651,9 +651,9 @@ static DWORD WINAPI window_thread(void *) {
                 if (g_menu) { // also a song that is only on its way: it would start in the menu
                     menu_paused = (g_shared->state.flags & F_PLAYING) || on_its_way();
                     menu_station = g_listening;
-                    if (menu_paused) command(CMD_PAUSE);
+                    if (menu_paused) { say("the map or pause menu is open: the music waits"); command(CMD_PAUSE); }
                 }
-                else if (menu_paused) { menu_paused = false; command(CMD_RESUME); }
+                else if (menu_paused) { say("the menu is closed: the music goes on"); menu_paused = false; command(CMD_RESUME); }
             }
             menu_was = m;
         };
