@@ -21,9 +21,9 @@ Flamingo FM adds a custom radio station to GTA VI, bringing YouTube Music, Spoti
 
 ## Compatibility and testing
 
-Version 0.2.1 fixes repeated controller presses while the game loads files and adds a bounded recovery check when a YouTube Music track stays paused after a skip. I tested both fixes successfully in-game on Tequila. Version 0.2.0 added support for the public ViceHook API (including the version bundled with Kerosene) and duplicate-loading safeguards. A brief interruption when entering a vehicle can still occur; its cause has not been confirmed. Other runtime and controller combinations still need testing.
+Version 0.2.2 adds PlayStation controller detection on Darner. A simulated host test covers the Darner runtime, and in-game logs confirm the controller is detected there; the actual button combinations still need gameplay testing. Version 0.2.1 fixes repeated controller presses while the game loads files and adds a bounded recovery check when a YouTube Music track stays paused after a skip. I tested both fixes successfully in-game on Tequila. Version 0.2.0 added support for the public ViceHook API (including the version bundled with Kerosene) and duplicate-loading safeguards. A brief interruption when entering a vehicle can still occur; its cause has not been confirmed. Other runtime and controller combinations still need testing.
 
-Flamingo FM targets LARP, VODKA and Tequila installations with ViceHook. Tequila controller support has passed simulated host tests; the updated mod has also been used in a Tequila gameplay session. LARP 0.8.1 is the primary target, with previous versions tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
+Flamingo FM targets LARP, VODKA, Tequila and Darner installations with ViceHook. Tequila controller support has passed simulated host tests; the updated mod has also been used in a Tequila gameplay session. LARP 0.8.1 is the primary target, with previous versions tested in-game there. VODKA 0.9.2 is supported too, but only an earlier, YouTube Music-only version has been tested in-game on it.
 
 | Service | Testing status |
 | --- | --- |
@@ -39,7 +39,7 @@ I don't have an Apple Music subscription, so I would especially appreciate help 
 
 - Windows 10 or 11 with Microsoft Edge WebView2 Runtime.
 - GTA VI game version 1.0.2.1.
-- LARP, VODKA or Tequila with ViceHook installed in its `mods` folder.
+- LARP, VODKA, Tequila or Darner with ViceHook installed in its `mods` folder.
 
 ### Setup
 
@@ -48,6 +48,7 @@ I don't have an Apple Music subscription, so I would especially appreciate help 
    - **LARP:** the `mods` folder next to the launcher.
    - **VODKA:** `%LOCALAPPDATA%\VODKA\mods`.
    - **Tequila:** the `mods` folder next to the launcher. Tequila uses F3 itself, so set another `open_key` in `FlamingoFM.ini`, such as F6.
+   - **Darner:** the ViceHook-enabled runtime's `mods` folder. Controller detection is new in 0.2.2; button combinations have not yet been confirmed in-game.
 3. Check that your `mods` folder contains the following:
 
 ```text

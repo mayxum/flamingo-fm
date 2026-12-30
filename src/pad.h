@@ -1,10 +1,11 @@
-// PlayStation controllers. VODKA, LARP and Tequila read them themselves, so ViceHook never
+// PlayStation controllers. VODKA, LARP, Tequila and Darner read them themselves, so ViceHook never
 // sees their buttons. This looks at each report as they receive it: it notes the
 // buttons, and clears the ones the panel is using before they look. It opens
 // no device and adds no thread. DS4Windows' virtual controller works the same.
 //
 // It changes three entries of an import table, in memory only: the program's own, or
-// that of larp_runtime.dll (LARP since 0.9) or tequila_native.dll (Tequila), which do the reading there.
+// that of larp_runtime.dll (LARP since 0.9), tequila_native.dll (Tequila) or darner_native.dll
+// (Darner), which do the reading there.
 #pragma once
 #include <windows.h>
 #include <stdint.h>
@@ -187,7 +188,7 @@ static bool swap(void **slot, void *from, void *to) {
 }
 
 static bool start() {
-    for (HMODULE m : {GetModuleHandleW(nullptr), GetModuleHandleW(L"larp_runtime.dll"), GetModuleHandleW(L"tequila_native.dll")}) {
+    for (HMODULE m : {GetModuleHandleW(nullptr), GetModuleHandleW(L"larp_runtime.dll"), GetModuleHandleW(L"tequila_native.dll"), GetModuleHandleW(L"darner_native.dll")}) {
         if (!m) continue;
         slot_read = import_slot(m, "ReadFile");
         slot_result = import_slot(m, "GetOverlappedResult");
