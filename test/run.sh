@@ -3,7 +3,7 @@
 # same time as the others, with its own screen and Wine folder. Fails if anything is wrong.
 #   sh tools/build.sh && sh test/run.sh [folder]     needs wine, Xvfb and MinGW-w64
 here=$(cd "$(dirname "$0")" && pwd); out=${1:-/tmp/fmtest}
-parts="first pad runtime tequila radio larp keys robust crash"
+parts="first pad runtime tequila darner radio larp keys robust crash"
 f="-std=c++17 -O2 -Wall -Wno-cast-function-type -Wno-unused-function -Wno-misleading-indentation -static -s"
 mkdir -p "$out/bin/FlamingoFM" && cd "$out/bin" || exit 1
 rm -f ./*.exe ./*.dll ./*.asi FlamingoFM/*.exe
@@ -15,8 +15,10 @@ x86_64-w64-mingw32-g++ -w $f -shared -o larp_runtime.dll "$here/fakeruntime.cpp"
 x86_64-w64-mingw32-g++ $f -DRUNTIME='L"larp_runtime.dll"' -o host-runtime.exe "$here/host.cpp" -luser32 &
 x86_64-w64-mingw32-g++ $f -o unit.exe "$here/unit.cpp" &
 x86_64-w64-mingw32-g++ $f -DRUNTIME='L"tequila_native.dll"' -o host-tequila.exe "$here/host.cpp" -luser32 &
+x86_64-w64-mingw32-g++ $f -DRUNTIME='L"darner_native.dll"' -o host-darner.exe "$here/host.cpp" -luser32 &
 wait
 cp larp_runtime.dll tequila_native.dll
+cp larp_runtime.dll darner_native.dll
 cp "$here/../out/FlamingoFM.asi" . || exit 1
 prefix=${WINEPREFIX:-$out/wine}
 clean() { env -i HOME="$HOME" PATH=/usr/bin:/bin WINEDEBUG=-all LANG=C.UTF-8 "$@"; }
@@ -29,7 +31,7 @@ for part in $parts; do
         [ -d "$out/wine-$part" ] || cp -r "$prefix" "$out/wine-$part"
         Xvfb :$n -screen 0 1920x1080x24 >/dev/null 2>&1 & x=$!
         sleep 1
-        exe=host.exe; [ $part = runtime ] && exe=host-runtime.exe; [ $part = tequila ] && exe=host-tequila.exe
+        exe=host.exe; [ $part = runtime ] && exe=host-runtime.exe; [ $part = tequila ] && exe=host-tequila.exe; [ $part = darner ] && exe=host-darner.exe
         clean DISPLAY=:$n WINEPREFIX="$out/wine-$part" WINEDLLOVERRIDES=hid=n timeout 100 wine $exe $part >log.txt 2>&1
         kill $x
     ) &

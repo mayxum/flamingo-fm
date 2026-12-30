@@ -173,7 +173,7 @@ static HMODULE load() { HMODULE a = LoadLibraryW(L"FlamingoFM.asi"); if (!a) { p
     want(LoadLibraryW(L"again.asi") && *var<void *>("t_script") == script && *var<void *>("t_key") == keys, "a second copy stays off");
     return a; }
 int main(int, char **argv) {
-    const std::string part = !argv[1] ? "" : !strcmp(argv[1], "runtime") || !strcmp(argv[1], "tequila") ? "pad" : argv[1];
+    const std::string part = !argv[1] ? "" : !strcmp(argv[1], "runtime") || !strcmp(argv[1], "tequila") || !strcmp(argv[1], "darner") ? "pad" : argv[1];
     DeleteFileW(L"FlamingoFM/commands.txt"); DeleteFileW(L"FlamingoFM.ini");
     if (part != "first") { FILE *f = fopen("FlamingoFM.ini", "w"); fputs("[FlamingoFM]\nservice = youtube\n", f); fclose(f); } setvbuf(stdout, 0, _IONBF, 0);
     LoadLibraryW(L"hid.dll");
@@ -296,7 +296,16 @@ int main(int, char **argv) {
     auto die = [] { FILE *f = fopen("FlamingoFM/die", "w"); fclose(f); };
     puts("-- a player that crashes"); g_seated = g_car_on = 1; g_index = 22; slow(1500); sent("12 0 0 ;", "our station plays");
     die(); hold(NONE, R1); hold(RIGHT, R1); hold(NONE); slow(300); sent("2 0 0 ;", "it crashes at a skip");
-    for (int i = 0; i < 5; i++) { hold(NONE, R1); hold(RIGHT, R1); hold(NONE); } slow(5000); sent("12 0 0 ;", "a new one plays on, without the presses from in between");
+    for (int i = 0; i < 5; i++) { hold(NONE, R1); hold(RIGHT, R1); hold(NONE); }
+    // Wine can take longer to finish the old process and start the new one under load.
+    // Collect every command through recovery, rather than sampling at a fixed time.
+    const ULONGLONG deadline = GetTickCount64() + 12000;
+    std::string recovered;
+    do { slow(100); recovered += commands(); }
+    while (recovered.find("12 0 0 ;") == std::string::npos && GetTickCount64() < deadline);
+    slow(500); recovered += commands();
+    want(recovered == "12 0 0 ;", "a new one plays on, without the presses from in between");
+    if (recovered != "12 0 0 ;") printf("        got \"%s\", expected \"12 0 0 ;\"\n", recovered.c_str());
     die(); hold(NONE, R1); hold(RIGHT, R1); hold(NONE); slow(300); commands(); g_seated = g_car_on = 0; g_index = 255; slow(8000); sent("", "it crashes and the station goes off: no new one");
     key(VK_F3); want(opens(), "the panel opens all the same"); slow(3500); key(VK_SPACE); { const std::string g = commands(); want(g.find("1 0 0 ;") != std::string::npos, "and with it a new one"); } key(VK_ESCAPE); ticks(20);
     puts("-- a panel that can't be drawn"); SetWindowPos(win, 0, 0, 0, 0, 0, SWP_NOZORDER); commands(); hold(DOWN, R1); hold(NONE); hold(NONE, X_); want(game_sees == NONE, "open, though nothing shows"); hold(NONE); slow(4500);
